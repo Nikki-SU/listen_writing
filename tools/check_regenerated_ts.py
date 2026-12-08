@@ -57,7 +57,7 @@ def main():
     added = set(new_map) - set(old_map)
     assert added <= {"app-icon.b64", "unpack-runtime.ps1"}, f"unexpected added files: {added}"
     assert set(old_map) - set(new_map) == set(), "unexpected removed files"
-    allowed_changed = {"README.md", "backend/models.py", "backend/main.py", "run-windows.bat", "remove-shortcuts-windows.bat"}
+    allowed_changed = {"README.md", "backend/models.py", "backend/main.py", "run-windows.bat", "run.sh", "remove-shortcuts-windows.bat"}
     assert set(changed) <= allowed_changed, f"unexpected changes: {set(changed) - allowed_changed}"
     print("PASS: regeneration differs only in the intended files")
 

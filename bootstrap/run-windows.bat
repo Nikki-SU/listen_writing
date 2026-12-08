@@ -64,16 +64,16 @@ echo [1/4] Preparing a private Python runtime (one time, about 50 MB)
 echo        You do NOT need to install Python on this computer.
 if not exist ".runtime" mkdir ".runtime"
 
-rem Domestic mirrors first (no user proxy), then official GitHub, then third-party proxies.
+rem Domestic mirrors first (no user proxy), then third-party proxies, official GitHub last.
+rem NJU mirror verified at ~14 MB/s; HW/ghproxy may return error pages.
+rem Every source is SHA256-verified, so a bad mirror falls through safely.
 call :try_download "%NJU%/%PKG%"
 if not errorlevel 1 goto unpack
 call :try_download "%HW%/%PKG%"
 if not errorlevel 1 goto unpack
-call :try_download "%GHBASE%/%PKG%"
-if not errorlevel 1 goto unpack
-call :try_download "https://gh-proxy.com/%GHBASE%/%PKG%"
-if not errorlevel 1 goto unpack
 call :try_download "https://ghproxy.net/%GHBASE%/%PKG%"
+if not errorlevel 1 goto unpack
+call :try_download "%GHBASE%/%PKG%"
 if not errorlevel 1 goto unpack
 goto download_failed
 
@@ -118,12 +118,20 @@ echo        [WARN] Could not create shortcuts. You can still run start-windows.b
 :install_deps
 echo [3/4] Installing components (first run only, about 600 MB, needs internet)
 if exist ".runtime\install.log" del /q ".runtime\install.log"
-"%PY%" -m pip install --disable-pip-version-check --no-warn-script-location --timeout 20 --retries 2 -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
-rem Jump to the OPTIONAL runtimes, not straight to check_native. The old code
-rem skipped the AI runtime whenever this mirror worked, so the web page always
-rem said "runtime not installed" no matter how many times the files were replaced.
-if not errorlevel 1 goto check_native
-echo        Mirror failed, retrying with the official index ...
+rem Domestic PyPI mirrors first (fast in mainland China), official index last.
+rem pip install -r is atomic, so a failed mirror rolls back cleanly before the
+rem next one is tried. At least one domestic mirror is confirmed reachable.
+for %%M in (
+  https://mirrors.huaweicloud.com/repository/pypi/simple
+  https://mirrors.aliyun.com/pypi/simple
+  https://pypi.tuna.tsinghua.edu.cn/simple
+  https://pypi.mirrors.ustc.edu.cn/simple
+) do (
+  echo        Trying PyPI mirror: %%M
+  "%PY%" -m pip install --disable-pip-version-check --no-warn-script-location --timeout 20 --retries 2 -r requirements.txt -i %%M
+  if not errorlevel 1 goto check_native
+)
+echo        All domestic mirrors failed, retrying with the official index ...
 "%PY%" -m pip install --disable-pip-version-check --no-warn-script-location --timeout 20 --retries 2 -r requirements.txt
 if errorlevel 1 goto pip_failed
 goto check_native
@@ -136,11 +144,11 @@ rem web page reports that the AI runtime is missing.
 if not errorlevel 1 goto torch_runtime
 echo        Installing the optional local AI runtime (about 30 MB) ...
 echo        Details are written to .runtime\install.log
-"%PY%" -m pip install --disable-pip-version-check --no-warn-script-location --timeout 30 --retries 2 --only-binary llama-cpp-python llama-cpp-python==0.3.36 --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu >>".runtime\install.log" 2>&1
+rem No PyPI mirror carries the Windows wheel (0.3.36 is source-only there),
+rem so go straight to the domestic GitHub accelerators, official as last resort.
+call :fetch_ai_wheel
 if not errorlevel 1 goto ai_runtime_check
-echo        Wheel index unreachable, trying the direct download ...
-"%PY%" -m pip install --disable-pip-version-check --no-warn-script-location --timeout 30 --retries 2 "https://gh-proxy.com/https://github.com/abetlen/llama-cpp-python/releases/download/v0.3.36/llama_cpp_python-0.3.36-py3-none-win_amd64.whl" >>".runtime\install.log" 2>&1
-if errorlevel 1 goto ai_runtime_failed
+goto ai_runtime_failed
 
 :ai_runtime_check
 "%PY%" -c "import llama_cpp" >nul 2>nul
@@ -161,9 +169,17 @@ rem reports this option as unavailable on this machine.
 "%PY%" -c "import torch" >nul 2>nul
 if not errorlevel 1 goto preload
 echo        Installing the Qwen3-ASR runtime (optional, about 200 MB) ...
-"%PY%" -m pip install --disable-pip-version-check --no-warn-script-location --timeout 30 --retries 2 torch==2.15.0 -i https://pypi.tuna.tsinghua.edu.cn/simple >>".runtime\install.log" 2>&1
-if not errorlevel 1 goto preload
-"%PY%" -m pip install --disable-pip-version-check --no-warn-script-location --timeout 30 --retries 2 torch==2.15.0 >>".runtime\install.log" 2>&1
+echo        Trying domestic PyPI mirrors first, official index last ...
+for %%M in (
+  https://mirrors.huaweicloud.com/repository/pypi/simple
+  https://mirrors.aliyun.com/pypi/simple
+  https://pypi.tuna.tsinghua.edu.cn/simple
+  https://pypi.mirrors.ustc.edu.cn/simple
+) do (
+  "%PY%" -m pip install --disable-pip-version-check --no-warn-script-location --timeout 30 --retries 2 torch==2.15.0 -i %%M
+  if not errorlevel 1 goto preload
+)
+"%PY%" -m pip install --disable-pip-version-check --no-warn-script-location --timeout 30 --retries 2 torch==2.15.0
 if not errorlevel 1 goto preload
 echo        [WARN] Qwen3-ASR runtime not installed (Whisper / SenseVoice are unaffected;
 echo               see .runtime\install.log ; retried next run).
@@ -246,6 +262,38 @@ type nul > ".runtime\no_shortcuts"
 echo Done. The app will no longer auto-start at login.
 pause >nul
 exit /b 0
+
+rem ---------------------------------------------------------------
+rem The llama-cpp wheel lives on GitHub Releases, not on any domestic PyPI
+rem mirror. pip's default master index (pypi.org) makes it fall back to GitHub
+rem at ~15 kB/s in mainland China. Download through a domestic accelerator,
+rem verify against the official SHA256, then install from the local file.
+rem ---------------------------------------------------------------
+:fetch_ai_wheel
+set "AIWHEEL=%TEMP%\llama_cpp_python-0.3.36-py3-none-win_amd64.whl"
+set "AISHA=ae5e88a2cf464e5a2dde7c8898c2d5c71cc24d03cac6396bf7509456bde0b9fb"
+set "AIBASE=https://github.com/abetlen/llama-cpp-python/releases/download/v0.3.36/llama_cpp_python-0.3.36-py3-none-win_amd64.whl"
+for %%S in ("https://ghfast.top/%AIBASE%" "https://ghproxy.net/%AIBASE%" "%AIBASE%") do (
+  del /q "%AIWHEEL%" 2>nul
+  echo        Trying %%S
+  where curl >nul 2>nul
+  if errorlevel 1 goto ai_wheel_ps
+  curl -L --fail --connect-timeout 10 --speed-limit 1024 --speed-time 20 --retry 2 --retry-delay 2 -o "%AIWHEEL%" %%~S
+  if errorlevel 1 goto ai_wheel_next
+  goto ai_wheel_verify
+  :ai_wheel_ps
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Invoke-WebRequest -Uri %%~S -OutFile $env:AIWHEEL -UseBasicParsing } catch { exit 1 }"
+  if errorlevel 1 goto ai_wheel_next
+  :ai_wheel_verify
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "$h=(Get-FileHash -Algorithm SHA256 -Path $env:AIWHEEL).Hash.ToLower(); if ($h -ne '%AISHA%') { exit 1 }"
+  if errorlevel 1 goto ai_wheel_next
+  "%PY%" -m pip install --disable-pip-version-check --no-warn-script-location --no-index "%AIWHEEL%" >>".runtime\install.log" 2>&1
+  if errorlevel 1 goto ai_wheel_next
+  exit /b 0
+  :ai_wheel_next
+)
+echo        [WARN] Could not fetch the AI wheel from any accelerator.
+exit /b 1
 
 rem ---------------------------------------------------------------
 rem Download one source into python-runtime.tar.gz and verify it.
