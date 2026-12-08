@@ -80,8 +80,19 @@ goto download_failed
 :unpack
 echo [2/4] Unpacking runtime ...
 where tar >nul 2>nul
-if errorlevel 1 goto no_tar
+if errorlevel 1 goto unpack_ps
 tar -xzf "python-runtime.tar.gz" -C ".runtime" --strip-components=1
+if errorlevel 1 goto unpack_failed
+del /q "python-runtime.tar.gz"
+goto have_runtime
+
+:unpack_ps
+rem No tar.exe (older Windows): extract with the PowerShell script we ship.
+rem Every supported Windows has PowerShell 5.1 with .NET GZipStream, so a clean
+rem machine with nothing preinstalled still completes the guided install.
+if not exist "unpack-runtime.ps1" goto no_tar
+echo        tar.exe missing, using the bundled PowerShell extractor ...
+powershell -NoProfile -ExecutionPolicy Bypass -File "unpack-runtime.ps1" -Archive "python-runtime.tar.gz" -TargetDir ".runtime" -StripComponents 1
 if errorlevel 1 goto unpack_failed
 del /q "python-runtime.tar.gz"
 
@@ -279,8 +290,8 @@ exit /b 1
 
 :no_tar
 echo.
-echo [ERROR] Windows cannot unpack .tar.gz on this computer.
-echo         Please use Windows 10 (version 1803 or newer) or Windows 11.
+echo [ERROR] Cannot unpack the runtime: unpack-runtime.ps1 is missing.
+echo         Re-run the web page's "write startup files" step to restore it.
 pause
 exit /b 1
 
