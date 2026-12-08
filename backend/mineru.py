@@ -363,20 +363,25 @@ def _install_worker() -> None:
                    message="独立运行环境已就绪（沿用上次进度，不重复下载）")
 
         # 2) CPU 版 torch：已装则跳过（中断后重试不重装）
+        # 国内优先（用户明确要求）：阿里云 PyTorch wheel 镜像 → 清华 PyPI →
+        # 官方 download.pytorch.org → 默认源，官方仅兜底。
         if not _py_ok(py, "import torch"):
             _set_state(status="running", stage="torch", progress=12,
                        message="正在安装 CPU 版 PyTorch（约 200MB–1GB）…")
-            rc = _pip(py, ["torch>=2.6,<3"], stage="torch", progress=20,
-                      message="正在安装 CPU 版 PyTorch…", index=TORCH_INDEX)
+            rc = _pip(py, ["torch>=2.6,<3",
+                           "-f", "https://mirrors.aliyun.com/pytorch-wheels/cpu/"],
+                      stage="torch", progress=20,
+                      message="正在从阿里云镜像安装 CPU 版 PyTorch…")
             if rc != 0:
-                # 国内直连 PyTorch 官方 wheel 源偶尔很慢；阿里云镜像同样提供 CPU wheel。
-                rc = _pip(py, ["torch>=2.6,<3",
-                               "-f", "https://mirrors.aliyun.com/pytorch-wheels/cpu/"],
-                          stage="torch", progress=24,
-                          message="官方 CPU 源不可用，尝试阿里云镜像…")
+                rc = _pip(py, ["torch>=2.6,<3"], stage="torch", progress=24,
+                          message="阿里云镜像不可用，尝试清华 PyPI 镜像…",
+                          index="https://pypi.tuna.tsinghua.edu.cn/simple")
             if rc != 0:
                 rc = _pip(py, ["torch>=2.6,<3"], stage="torch", progress=26,
-                          message="镜像不可用，尝试默认源…")
+                          message="国内镜像不可用，尝试官方 CPU 源…", index=TORCH_INDEX)
+            if rc != 0:
+                rc = _pip(py, ["torch>=2.6,<3"], stage="torch", progress=28,
+                          message="官方源不可用，尝试默认源…")
             if rc != 0 or not _py_ok(py, "import torch"):
                 raise RuntimeError("PyTorch 安装失败：请检查网络后重试（已下载部分会保留）。")
         _mark_stage("torch")

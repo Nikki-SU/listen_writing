@@ -37,10 +37,14 @@ DEFAULT_MODEL_SIZE = "small"
 # 下载后只保留 int8，把 895MB 的 fp32 删掉，兑现 PRD「极轻」的定位。
 SENSEVOICE_PACKAGE = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
 SENSEVOICE_DIR = DATA_ROOT / "models" / "sensevoice" / SENSEVOICE_PACKAGE
+SENSEVOICE_FILE = f"{SENSEVOICE_PACKAGE}.tar.bz2"
+# GitHub 官方发布包；国内加速源在 _download_with_mirrors 里优先尝试。
 SENSEVOICE_URL = (
     "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
-    f"{SENSEVOICE_PACKAGE}.tar.bz2"
+    + SENSEVOICE_FILE
 )
+# 官方 release 的精确大小（bytes）；hash 缺失时以大小+解包后 int8 文件存在为准。
+SENSEVOICE_SIZE = 1_047_870_769
 
 # Qwen3-ASR-0.6B（官方 Transformers 原生权重，约 1.2GB）。0.6B fp32 在 CPU 上约 2.5GB 内存。
 QWEN_ASR_REPO = "Qwen/Qwen3-ASR-0.6B-hf"
@@ -97,6 +101,67 @@ ASR_MODELS: dict[str, dict] = {
 
 DEFAULT_ASR_MODEL = "whisper-small"
 
+# faster-whisper 官方仓库文件的精确大小 / SHA256（取自 hf-mirror 仓库 API 的 LFS oid）。
+# 下载时逐文件校验，任一文件不匹配就换源重下；model.bin 是体积大头，支持断点续传。
+WHISPER_FILES: dict[str, dict[str, tuple[int, str]]] = {
+    "small": {
+        "config.json": (2370, "e5047537059bd8f182d9ca64c470201585015187"),
+        "model.bin": (483_546_902, "3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671"),
+        "tokenizer.json": (2_203_239, "7818adb6de9fa3064d3ff81226fdd675be1f6344"),
+        "vocabulary.txt": (459_861, "c9074644d9d1205686f16d411564729461324b75"),
+    },
+    "medium": {
+        "config.json": (2257, "242aa06a480a7b5509375c645097e87af5136774"),
+        "model.bin": (1_527_906_378, "9b45e1009dcc4ab601eff815b61d80e60ce3fd8c74c1a14f4a282258286b51ae"),
+        "tokenizer.json": (2_203_239, "7818adb6de9fa3064d3ff81226fdd675be1f6344"),
+        "vocabulary.txt": (459_861, "c9074644d9d1205686f16d411564729461324b75"),
+    },
+}
+
+
+def ensure_whisper_files(
+    size: str,
+    on_status: Callable[[str], None] | None = None,
+    on_progress: Callable[[int, int, float], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
+) -> bool:
+    """把 faster-whisper 模型下载到离线目录（镜像优先 + 续传 + 逐文件哈希校验）。
+
+    下载完成后 model_ref 会指向该目录，转写不再访问 huggingface.co。
+    """
+    import fetch as fetch_mod
+    files = WHISPER_FILES.get(size)
+    if not files:
+        # 未登记精确哈希的档位（tiny/base/large-v3 等）回退给库的原生下载器。
+        from faster_whisper.utils import download_model
+        download_model(size)
+        return True
+    dest_dir = Path(offline_model_dir(size))
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    repo = f"Systran/faster-whisper-{size}"
+    total = sum(v[0] for v in files.values())
+    done_bytes = 0
+    for name, (expected, sha) in files.items():
+        dest = dest_dir / name
+        if dest.is_file() and dest.stat().st_size == expected and fetch_mod.sha256_of(dest) == sha:
+            done_bytes += expected
+            if on_progress:
+                on_progress(done_bytes, total, 0.0)
+            continue
+        if on_status:
+            on_status(f"正在下载 Whisper {size} · {name}（镜像优先，可断点续传）…")
+        fetch_mod.fetch(
+            fetch_mod.RemoteFile(
+                name=f"Whisper {size} · {name}", repo=repo, filename=name,
+                size=expected, sha256=sha, dest=dest,
+            ),
+            on_status=on_status,
+            on_progress=lambda d, t, s, base=done_bytes: on_progress(base + d, total, s) if on_progress else None,
+            should_stop=should_stop,
+        )
+        done_bytes += expected
+    return True
+
 
 def _runtime_available(engine: str) -> bool:
     """本机是否装了该引擎需要的运行时（依赖由启动器安装）。"""
@@ -151,12 +216,14 @@ def _hf_official_reachable(timeout: float = 3.0) -> bool:
         return False
 
 
-# 国内网络下官方端点常不可达。端点必须在导入 huggingface_hub 之前定下来：
-# 实测 huggingface_hub 1.x 在进程运行中改 ENDPOINT 常量不生效（仍走旧地址），
-# 所以这里先探测一次，不通就直接改用国内镜像，而不是等下载失败后再切。
-if "HF_ENDPOINT" not in os.environ and not _hf_official_reachable():
+# 国内优先（用户明确要求）：默认直接走 hf-mirror，不再探测/优先官方端点。
+# 原因：官方 huggingface.co 现在按账号/IP 统计 egress 配额，走官方会撞流量警告；
+# 且国内直连官方常 30 秒无响应。端点必须在导入 huggingface_hub 之前定下来：
+# 实测 huggingface_hub 1.x 在进程运行中改 ENDPOINT 常量不生效（仍走旧地址）。
+# 只有用户显式设置了 HF_ENDPOINT 才尊重其设置；官方仅作为用户主动选择时才走。
+if "HF_ENDPOINT" not in os.environ:
     os.environ["HF_ENDPOINT"] = HF_MIRROR
-    os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 
 logger = logging.getLogger(__name__)
 
@@ -166,36 +233,48 @@ def offline_model_dir(size: str) -> str:
     return str(DATA_ROOT / "models" / f"whisper-{size}")
 
 
-def _download_with_mirrors(url: str, dest: Path) -> None:
-    """下载到 dest；官方 GitHub 不通时依次尝试国内代理，全部失败才抛错。"""
-    candidates = [url, f"https://gh-proxy.com/{url}", f"https://ghproxy.net/{url}"]
+def _download_with_mirrors(
+    url: str, dest: Path, size: int = 0,
+    on_status: Callable[[str], None] | None = None,
+    on_progress: Callable[[int, int, float], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
+) -> None:
+    """国内镜像优先下载到 dest，支持断点续传与精确大小校验。
+
+    源顺序：南大/华为 GitHub release 镜像 → gh-proxy → 官方 GitHub。
+    部分源可能返回 HTML 错误页，大小校验会拒绝并自动换下一个源。
+    """
+    import fetch as fetch_mod
+    official = url
+    candidates = [
+        "https://mirror.nju.edu.cn/github-release/k2-fsa/sherpa-onnx/releases/download/asr-models/" + SENSEVOICE_FILE,
+        "https://mirrors.huaweicloud.com/github-release/k2-fsa/sherpa-onnx/releases/download/asr-models/" + SENSEVOICE_FILE,
+        "https://gh-proxy.com/" + official,
+        "https://ghproxy.net/" + official,
+        official,
+    ]
+    file = fetch_mod.RemoteFile(
+        name="SenseVoice Small", repo="", filename="", size=size,
+        sha256="", dest=dest, extra_urls=candidates,
+    )
     dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_name(dest.name + ".part")
     last_error: Exception | None = None
     for candidate in candidates:
-        tmp = dest.with_name(dest.name + ".part")
+        if on_status:
+            on_status("正在从 " + candidate.split("/")[2] + " 下载 SenseVoice Small…")
         try:
-            with urllib.request.urlopen(candidate, timeout=30) as resp, tmp.open("wb") as f:
-                total = int(resp.headers.get("Content-Length") or 0)
-                done = 0
-                while True:
-                    block = resp.read(1024 * 1024)
-                    if not block:
-                        break
-                    f.write(block)
-                    done += len(block)
-                    if total:
-                        print(f"\r[模型] {dest.name} {done * 100 // total}%", end="", flush=True)
-            if total and tmp.stat().st_size != total:
-                raise IOError("下载不完整")
-            tmp.replace(dest)
-            print()
+            fetch_mod.download_one(candidate, part, file, on_progress, should_stop)
+            part.replace(dest)
             return
-        except Exception as exc:  # 换下一个源
-            last_error = exc
-            print(f"\n[模型] 下载源不可用：{candidate}")
-            if tmp.exists():
-                tmp.unlink()
+        except fetch_mod.Cancelled:
+            raise
+        except Exception as e:  # noqa: BLE001 - 换源
+            last_error = e
+            if "不匹配" in str(e):
+                part.unlink(missing_ok=True)
     raise RuntimeError(f"模型下载失败：{last_error}")
+
 
 
 def _ensure_sensevoice(on_status: Callable[[str], None] | None = None) -> bool:
@@ -211,7 +290,9 @@ def _ensure_sensevoice(on_status: Callable[[str], None] | None = None) -> bool:
         print("[模型] 正在下载 SenseVoice Small（约 1GB 发布包，解压后仅保留 229MB int8 模型）……")
         with tempfile.TemporaryDirectory() as tmpdir:
             archive = Path(tmpdir) / f"{SENSEVOICE_PACKAGE}.tar.bz2"
-            _download_with_mirrors(SENSEVOICE_URL, archive)
+            _download_with_mirrors(
+                SENSEVOICE_URL, archive, size=SENSEVOICE_SIZE, on_status=on_status
+            )
             if on_status:
                 on_status("正在解压 SenseVoice Small…")
             print("[模型] 正在解压 SenseVoice Small……")

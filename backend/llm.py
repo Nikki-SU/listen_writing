@@ -132,13 +132,23 @@ def model_file(model_key: str) -> Path | None:
     return candidate
 
 
-# 每个档位在 bartowski 仓库里的 Q4_K_M 文件名。写死而不是先查仓库：
-# 查仓库要额外发一次网络请求，国内网络下这次请求可能长时间无响应，
-# 界面就会一直停在「准备下载」像卡死（真实用户反馈过）。
-MODEL_FILES: dict[str, tuple[str, int]] = {
-    "qwen3-1.7b": ("Qwen_Qwen3-1.7B-Q4_K_M.gguf", 1_100_000_000),
-    "qwen3-4b": ("Qwen_Qwen3-4B-Q4_K_M.gguf", 2_500_000_000),
-    "qwen2.5-7b": ("Qwen2.5-7B-Instruct-Q4_K_M.gguf", 4_400_000_000),
+# 每个档位的精确文件名 / 字节数 / SHA256，取自 ModelScope 官方仓库 API。
+# 写死而不是运行时查仓库：查仓库要额外发一次网络请求，国内网络下可能长时间
+# 无响应，界面会一直停在「准备下载」像卡死（真实用户反馈过）。
+# 下载统一走 fetch.py：ModelScope → hf-mirror → 官方，断点续传 + 大小/哈希双校验。
+MODEL_FILES: dict[str, tuple[str, int, str]] = {
+    "qwen3-1.7b": (
+        "Qwen_Qwen3-1.7B-Q4_K_M.gguf", 1_282_439_584,
+        "72c5c3cb38fa32d5256e2fe30d03e7a64c6c79e668ad84057e3bd66e250b24fb",
+    ),
+    "qwen3-4b": (
+        "Qwen_Qwen3-4B-Q4_K_M.gguf", 2_497_280_960,
+        "fbe1d5edd4ce802ae3ae7c7e4ab7d09789d697fdac1fc7929f8df4ca3c41bae3",
+    ),
+    "qwen2.5-7b": (
+        "Qwen2.5-7B-Instruct-Q4_K_M.gguf", 4_683_074_240,
+        "65b8fcd92af6b4fefa935c625d1ac27ea29dcb6ee14589c55a8f115ceaaa1423",
+    ),
 }
 
 HF_OFFICIAL = "https://huggingface.co"
@@ -282,37 +292,25 @@ def ensure_model(
     if model_key not in MODEL_FILES:
         raise RuntimeError(f"模型 {model_key} 没有登记下载文件名")
 
-    name, expected = MODEL_FILES[model_key]
-    dest_dir = model_dir(model_key)
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    dest = dest_dir / name
-    part = dest.with_suffix(dest.suffix + ".part")
+    name, expected, sha = MODEL_FILES[model_key]
+    dest = model_dir(model_key) / name
 
-    last_error: Exception | None = None
-    for base in _endpoints(model_key):
-        host = _host_of(base)
+    def status(msg: str) -> None:
         if on_status:
-            on_status(f"正在从 {host} 下载 {spec['label']}（{expected / 1e9:.1f}GB，可断点续传）…")
-        try:
-            _download(_download_url(model_key, base), part, on_progress, should_stop, expected)
-            # 包大小校验：服务端没给 Content-Length 时也能发现明显残缺的包。
-            got = part.stat().st_size if part.is_file() else 0
-            if expected and got < expected * 0.6:
-                part.unlink(missing_ok=True)
-                raise RuntimeError(
-                    f"下载不完整：只拿到 {got / 1e9:.2f}GB，预期约 {expected / 1e9:.1f}GB"
-                )
-            part.replace(dest)
-            logger.info("AI 模型已就绪：%s", dest)
-            return dest
-        except Cancelled:
-            raise
-        except Exception as e:  # noqa: BLE001 - 换下一个源继续试
-            last_error = e
-            # 按 host 拉黑且有 TTL：TTL 过后自动复活，网络恢复后不用重启后端。
-            _dead_endpoints[host] = time.monotonic() + _DEAD_TTL_SEC
-            logger.warning("从 %s 下载失败：%s", host, e)
-    raise RuntimeError(f"模型下载失败（已试过官方源与国内镜像）：{last_error}")
+            on_status(msg)
+
+    # 统一下载器：ModelScope → hf-mirror → 官方；断点续传 + 大小/SHA256 双校验。
+    import fetch as fetch_mod
+    try:
+        return fetch_mod.fetch(
+            fetch_mod.RemoteFile(
+                name=spec["label"], repo=spec["repo"], filename=name,
+                size=expected, sha256=sha, dest=dest,
+            ),
+            on_status=status, on_progress=on_progress, should_stop=should_stop,
+        )
+    except fetch_mod.Cancelled:
+        raise Cancelled() from None
 
 
 def split_think(text: str) -> str:

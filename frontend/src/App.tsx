@@ -7,6 +7,7 @@ import LiveRecorder from './LiveRecorder'
 import ModelSetup from './ModelSetup'
 import SettingsPanel from './SettingsPanel'
 import UpdateScreen, { type UpdatePhase } from './UpdateScreen'
+import PreflightPanel from './PreflightPanel'
 import { jobFor, useModels } from './useModels'
 import { BOOTSTRAP_FILES, BUNDLE_VERSION } from './bootstrapFiles'
 import CodingPanel from './coding/CodingPanel'
@@ -595,6 +596,8 @@ export default function App() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: '#f6f7f9' }}>
+      {/* 后台模型准备进度：中文面板 + 进度条，不阻塞操作，不让用户盯黑窗口 */}
+      {health === 'ok' && <PreflightPanel />}
       {blockingUpdate && (
         <UpdateScreen
           phase={upd as UpdatePhase}

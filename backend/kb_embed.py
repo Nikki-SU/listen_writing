@@ -28,6 +28,7 @@ EMBED_MODELS: dict[str, dict] = {
         "repo": "gpustack/bge-m3-GGUF",
         "file": "bge-m3-Q4_K_M.gguf",
         "expected": 437_778_496,
+        "sha256": "6d39681b26c61279ac1f82db35a04a05009e94c415b51c858ff571489a82fc06",
         "dim": 1024,
     },
 }
@@ -67,37 +68,19 @@ def ensure_model(key: str, on_status=None, on_progress=None, should_stop=None) -
     existing = model_file(key)
     if existing:
         return existing
-    dest_dir = model_dir(key)
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    dest = dest_dir / spec["file"]
-    part = dest.with_suffix(dest.suffix + ".part")
-    last_error = None
-    # 国内优先：ModelScope 有同名 GGUF 镜像；其次 hf-mirror；官方只兜底。
-    urls = [f"{MODELSCOPE}/{spec['repo']}/resolve/master/{spec['file']}"]
-    for base in llm._endpoints():
-        urls.append(f"{base}/{spec['repo']}/resolve/main/{spec['file']}")
-    for url in urls:
-        host = url.split("://", 1)[-1].split("/")[0]
-        if on_status:
-            on_status(f"正在从 {host} 下载向量模型 {spec['label']}（约 {spec['expected']/1e6:.0f}MB）…")
-        try:
-            llm._download(url, part, on_progress, should_stop, spec["expected"])
-            got = part.stat().st_size if part.is_file() else 0
-            if spec["expected"] and got < spec["expected"] * 0.6:
-                part.unlink(missing_ok=True)
-                raise RuntimeError(
-                    f"下载不完整：只拿到 {got / 1e6:.0f}MB，预期约 {spec['expected'] / 1e6:.0f}MB"
-                )
-            part.replace(dest)
-            return dest
-        except llm.Cancelled:
-            raise
-        except Exception as e:  # noqa: BLE001 - 换源
-            last_error = e
-            # llm._endpoints 现按 host 过滤，这里也要按 host 记，口径一致；
-            # 带 TTL 的拉黑能在网络恢复后自动重试（dict 值 = 到期时间）。
-            llm._dead_endpoints[host] = time.monotonic() + llm._DEAD_TTL_SEC
-    raise RuntimeError(f"向量模型下载失败：{last_error}")
+    dest = model_dir(key) / spec["file"]
+    # 统一下载器：ModelScope → hf-mirror → 官方；断点续传 + 大小/SHA256 双校验。
+    import fetch as fetch_mod
+    try:
+        return fetch_mod.fetch(
+            fetch_mod.RemoteFile(
+                name=spec["label"], repo=spec["repo"], filename=spec["file"],
+                size=spec["expected"], sha256=spec.get("sha256", ""), dest=dest,
+            ),
+            on_status=on_status, on_progress=on_progress, should_stop=should_stop,
+        )
+    except fetch_mod.Cancelled:
+        raise llm.Cancelled() from None
 
 
 # LRU 引擎缓存：同时装载数量按内存档位限制（16G 只装 1 个，32G+ 装 2 个）

@@ -13,6 +13,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PY_FILES = [
     "main.py", "models.py", "storage.py", "transcriber.py", "audio.py",
     "diarize.py", "llm.py", "collab.py", "peers.py", "leaf.py", "preload.py",
+    "fetch.py", "preflight.py",
     "kb.py", "kb_docs.py", "kb_search.py", "kb_chat.py", "kb_embed.py",
     "mineru.py", "transcript_parse.py",
 ]

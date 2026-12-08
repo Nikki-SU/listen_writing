@@ -57,6 +57,14 @@ esac
 PKG="cpython-${PYVER}+${PYTAG}-${TRIPLE}-install_only.tar.gz"
 PY=.runtime/bin/python3
 
+# Exact Content-Length of each runtime package (from the NJU mirror HEAD response).
+case "$TRIPLE" in
+  aarch64-apple-darwin)    RUNTIME_SIZE=25172086 ;;
+  x86_64-apple-darwin)     RUNTIME_SIZE=24873291 ;;
+  x86_64-unknown-linux-gnu) RUNTIME_SIZE=67921566 ;;
+  aarch64-unknown-linux-gnu) RUNTIME_SIZE=53051192 ;;
+esac
+
 hash_of() {
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum "$1" | cut -d' ' -f1
@@ -75,17 +83,30 @@ fetch_runtime() {
     "${GHBASE}/${PKG}"
   do
     echo "      下载地址：${url}"
-    rm -f python-runtime.tar.gz
+    # 断点续传：保留上次中断留下的部分文件，不从零开始重下。
     if command -v curl >/dev/null 2>&1; then
-      curl -L --fail --connect-timeout 10 --speed-limit 1024 --speed-time 20 \
+      curl -L --fail -C - --connect-timeout 10 --speed-limit 1024 --speed-time 20 \
         --retry 2 --retry-delay 2 -o python-runtime.tar.gz "$url"
     elif command -v wget >/dev/null 2>&1; then
-      wget -T 20 -t 2 -O python-runtime.tar.gz "$url"
+      # wget 的 -c（续传）与 -O 一起使用时，需把 -c 放在 -O 前面且目标为本地文件。
+      wget -c -T 20 -t 2 -O python-runtime.tar.gz "$url"
     else
       echo "[错误] 这台电脑没有 curl 或 wget，无法下载运行组件。"
       return 1
     fi || { echo "      该地址不可用，换下一个……"; continue; }
 
+    # 先查精确大小，再算哈希：截断文件不必浪费时间做哈希，且完整但错误的文件要丢弃。
+    actual_size=$(wc -c < python-runtime.tar.gz | tr -d ' ')
+    if [ "$actual_size" != "$RUNTIME_SIZE" ]; then
+      # 比目标小 = 可续传的部分文件，保留给下次；比目标大 = 拿到错误页面，丢弃。
+      if [ "$actual_size" -gt "$RUNTIME_SIZE" ] 2>/dev/null; then
+        echo "      文件大小异常（${actual_size} > ${RUNTIME_SIZE}），丢弃并换下一个……"
+        rm -f python-runtime.tar.gz
+      else
+        echo "      文件不完整（${actual_size}/${RUNTIME_SIZE} 字节），保留以便下次续传，换下一个……"
+      fi
+      continue
+    fi
     if [ "$(hash_of python-runtime.tar.gz)" = "$SHA" ]; then
       return 0
     fi
@@ -166,15 +187,20 @@ if ! "$PY" -c "import llama_cpp" >/dev/null 2>&1; then
   do
     echo "      尝试下载源: ${src:0:60}"
     if command -v curl >/dev/null 2>&1; then
-      curl -L --fail --connect-timeout 10 --speed-limit 1024 --speed-time 20 \
+      curl -L --fail -C - --connect-timeout 10 --speed-limit 1024 --speed-time 20 \
         -o "$AI_WHEEL" "$src" >>".runtime/install.log" 2>&1 || continue
     elif command -v wget >/dev/null 2>&1; then
-      wget -T 20 -t 2 -O "$AI_WHEEL" "$src" >>".runtime/install.log" 2>&1 || continue
+      wget -c -T 20 -t 2 -O "$AI_WHEEL" "$src" >>".runtime/install.log" 2>&1 || continue
     else
       break
     fi
     # A slow proxy may return an HTML error page that curl -f still accepts.
-    [ "$(wc -c < "$AI_WHEEL" | tr -d ' ')" = "$AI_SIZE" ] || continue
+    # A short file is a resumable partial (keep it); an oversized one is junk (drop it).
+    wheel_size=$(wc -c < "$AI_WHEEL" | tr -d ' ')
+    if [ "$wheel_size" != "$AI_SIZE" ]; then
+      [ "$wheel_size" -gt "$AI_SIZE" ] 2>/dev/null && rm -f "$AI_WHEEL"
+      continue
+    fi
     if command -v sha256sum >/dev/null 2>&1; then
       [ "$(sha256sum "$AI_WHEEL" | cut -d' ' -f1)" = "$AI_SHA" ] || continue
     elif command -v shasum >/dev/null 2>&1; then
@@ -223,8 +249,10 @@ if ! "$PY" -c "import torch" >/dev/null 2>&1; then
   fi
 fi
 
-echo "[4/4] 准备模型与组件（首次约 12–20GB：配置允许的全部转写/AI 档位 + 向量模型 + PDF 转换组件）……"
-"$PY" backend/preload.py
+echo "[4/4] 模型和组件会在网页里后台下载并显示进度，不用盯着本窗口。"
+if [ "${LW_PRELOAD_SYNC:-0}" = "1" ]; then
+  "$PY" backend/preload.py
+fi
 
 echo
 echo "============================================================"

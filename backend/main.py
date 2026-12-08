@@ -33,6 +33,7 @@ import kb_search
 import kb_chat
 import kb_embed
 import mineru
+import preflight
 from models import APP_VERSION
 from transcriber import ASR_MODELS, asr_options, transcriber_for
 
@@ -392,8 +393,17 @@ def _run_model_job(job: dict) -> None:
                     lambda msg: _set_job(job, message=msg, progress=25)
                 )
             else:
-                _set_job(job, message=f"正在下载 {job['label']}（首次约数百 MB，请保持网络畅通）…", progress=25)
-                ok = transcriber.FasterWhisperTranscriber(size=spec.get("size")).ensure_model()
+                _set_job(job, message=f"正在下载 {job['label']}（镜像优先，可断点续传）…", progress=25)
+                ok = transcriber.ensure_whisper_files(
+                    spec.get("size"),
+                    on_status=lambda msg: _set_job(job, message=msg),
+                    on_progress=lambda done, total, speed: _set_job(
+                        job,
+                        message=_download_progress_text(done, total, speed),
+                        progress=_progress_pct(done, total),
+                        received=done, total=total,
+                    ),
+                )
             if not ok:
                 raise RuntimeError("下载失败，请检查网络后重试")
         else:
@@ -841,6 +851,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/version":
             self._send_json({"version": APP_VERSION, "root": str(PROJECT_ROOT)})
+            return
+        if path == "/api/preflight":
+            # 后台预下载进度：网页用它显示中文进度条，不让用户盯黑窗口。
+            self._send_json(preflight.snapshot())
             return
         if path == "/api/peers":
             self._send_json(peers.snapshot())
@@ -2928,6 +2942,12 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"job": job}, status=202)
             return
 
+        if path == "/api/preflight/start":
+            data = self._read_json_body() or {}
+            preflight.start(force=bool(data.get("force")))
+            self._send_json({"started": True})
+            return
+
         if path == "/api/peers":
             data = self._read_json_body()
             if data is None:
@@ -4035,6 +4055,9 @@ def _recover_interrupted_transcriptions() -> None:
 if __name__ == "__main__":
     _recover_interrupted_transcriptions()
     peers.start()
+    # 后台预下载：后端起来后立刻拉起，网页马上可用，模型/组件在后台逐项下载，
+    # 前端用 /api/preflight 显示中文进度；不再让用户盯着启动器黑窗口干等。
+    preflight.start()
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     print(f"listen_writing backend listening on http://{HOST}:{PORT}")
     server.serve_forever()

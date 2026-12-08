@@ -47,6 +47,8 @@ set "NJU=https://mirror.nju.edu.cn/github-release/astral-sh/python-build-standal
 set "HW=https://mirrors.huaweicloud.com/github-release/astral-sh/python-build-standalone/%PYTAG%"
 set "PKG=cpython-%PYVER%+%PYTAG%-x86_64-pc-windows-msvc-install_only.tar.gz"
 set "SHA=590dfcbe3a34c07301e6332e13e2188b98655cd072b08afa45a7998dc4c22bc5"
+rem Exact Content-Length of the runtime package (from the NJU mirror HEAD response).
+set "PYSIZE=47113364"
 set "PY=.runtime\python.exe"
 
 :preflight
@@ -213,9 +215,10 @@ pause
 exit /b 1
 
 :preload
-echo [4/4] Preparing models and components (first run about 12-20 GB)
-echo        including the PDF converter; keep this window open.
-"%PY%" backend\preload.py
+echo [4/4] Models and components are ready to download in the background.
+echo        Models and components will download in the web page with a progress bar.
+echo        You do NOT need to watch this window while they download.
+if /I "%LW_PRELOAD_SYNC%"=="1" "%PY%" backend\preload.py
 
 echo.
 echo ============================================================
@@ -287,10 +290,10 @@ if "%AIIDX%"=="2" set "AISRC=%AISRC2%"
 if "%AIIDX%"=="3" set "AISRC=%AISRC3%"
 if "%AIIDX%"=="4" goto ai_wheel_fail
 echo        Trying %AISRC%
-del /q "%AIWHEEL%" 2>nul
+rem Resume a partial wheel from a previous run (-C -); do NOT delete it first.
 where curl >nul 2>nul
 if errorlevel 1 goto ai_wheel_ps
-curl -L --fail --connect-timeout 10 --speed-limit 1024 --speed-time 20 --retry 2 --retry-delay 2 -o "%AIWHEEL%" "%AISRC%"
+curl -L --fail -C - --connect-timeout 10 --speed-limit 1024 --speed-time 20 --retry 2 --retry-delay 2 -o "%AIWHEEL%" "%AISRC%"
 if errorlevel 1 goto ai_wheel_next
 goto ai_wheel_verify
 
@@ -308,6 +311,10 @@ if errorlevel 1 goto ai_wheel_next
 if not errorlevel 1 exit /b 0
 
 :ai_wheel_next
+rem Keep a shorter-than-expected partial file for the next resume; any file
+rem that reached or exceeded the expected size is suspect (HTML error page or
+rem bad mirror) - discard it so a bad prefix is never resumed.
+for %%F in ("%AIWHEEL%") do if %%~zF GEQ %AISIZE% del /q "%AIWHEEL%" 2>nul
 set /a AIIDX+=1
 goto ai_wheel_loop
 
@@ -320,26 +327,37 @@ rem Download one source into python-runtime.tar.gz and verify it.
 rem Returns 0 only when the file downloaded AND matched the official hash.
 rem ---------------------------------------------------------------
 :try_download
-if exist "python-runtime.tar.gz" del /q "python-runtime.tar.gz"
+rem Resume any partial download from a previous run (-C -); do NOT delete it first.
 echo        Downloading runtime from: %~1
 where curl >nul 2>nul
 if errorlevel 1 goto try_download_ps
-curl -L --fail --connect-timeout 10 --speed-limit 1024 --speed-time 20 --retry 2 --retry-delay 2 -o "python-runtime.tar.gz" "%~1"
+curl -L --fail -C - --connect-timeout 10 --speed-limit 1024 --speed-time 20 --retry 2 --retry-delay 2 -o "python-runtime.tar.gz" "%~1"
 if errorlevel 1 goto try_download_ps
 goto verify_download
 
 :try_download_ps
 rem curl does not use the Windows system proxy; PowerShell Invoke-WebRequest does.
 rem So when curl fails (including corporate proxy networks), retry the same source with PowerShell.
-if exist "python-runtime.tar.gz" del /q "python-runtime.tar.gz"
+rem We deliberately keep any partial file: PowerShell retries use a fresh Get/Invoke-WebRequest
+rem (no built-in resume), but the curl resume above is the normal resumable path.
 powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Invoke-WebRequest -Uri '%~1' -OutFile 'python-runtime.tar.gz' -UseBasicParsing } catch { exit 1 }"
 if errorlevel 1 exit /b 1
 
 :verify_download
+rem A complete file from a prior attempt is a valid resume starting point too:
+rem curl -C - on an already-complete file succeeds without changing it.
+rem Check exact size BEFORE the hash, so a truncated file is not hashed.
+for %%F in ("python-runtime.tar.gz") do if %%~zF NEQ %PYSIZE% goto size_mismatch
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$h=(Get-FileHash -Algorithm SHA256 -Path 'python-runtime.tar.gz').Hash.ToLower(); if ($h -ne '%SHA%') { exit 1 }"
 if errorlevel 1 goto checksum_bad
 if not exist "python-runtime.tar.gz" exit /b 1
 exit /b 0
+
+:size_mismatch
+rem A short file is a resumable partial: keep it for the next launch.
+rem A complete file with a wrong hash is deleted in :checksum_bad.
+echo        Incomplete runtime file (expected %PYSIZE% bytes), keeping it to resume next time.
+exit /b 1
 
 :checksum_bad
 echo        Checksum mismatch, discarding this download and trying next source.
