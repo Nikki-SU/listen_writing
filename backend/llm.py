@@ -174,11 +174,25 @@ def _endpoints(model_key: str | None = None) -> list[str]:
             seen.add(url)
             unique.append(url)
     # 本进程内已失败的源不再重复等超时；全部挂掉时仍返回完整列表供报错。
-    return [u for u in unique if u not in _dead_endpoints] or unique
+    now = time.monotonic()
+    alive = [u for u in unique if not (_dead_endpoints.get(_host_of(u), 0) > now)]
+    return alive or unique
 
 
-# 本进程内已失败的源：重试时不再重复等它超时（官方源在国内常常 30 秒无响应）。
-_dead_endpoints: set[str] = set()
+# 本进程内已失败的源（按 host 记，URL 各源不同但 host 相同）：
+# 重试时不再重复等它超时，但要能自动复活，避免夜间网络恢复后仍死等。
+# 值 = 拉黑到期的 monotonic 时间；清空表示从未拉黑。
+_dead_endpoints: dict[str, float] = {}
+_DEAD_TTL_SEC = 180.0
+
+
+def _host_of(url: str) -> str:
+    return url.split("://", 1)[-1].split("/")[0]
+
+
+def _is_dead(url: str) -> bool:
+    until = _dead_endpoints.get(_host_of(url))
+    return until is not None and until > time.monotonic()
 
 
 def _download(
@@ -198,6 +212,11 @@ def _download(
     req = urllib.request.Request(url, headers=headers)
     # socket 超时同时充当「卡住检测」：连续 30 秒收不到数据就换源重试。
     with urllib.request.urlopen(req, timeout=30) as resp:
+        if resp.status == 200 and offset:
+            # 有的 CDN 不认 Range，回 200 表示从头开始。此前这里直接以 ab 追加，
+            # 结果文件里前半段被重复写、总长度超标却永远等不到 expected，
+            # 界面表现就是「进度条到一半不动」的假死。从头写并重置计数。
+            offset = 0
         if resp.status == 206:
             content_range = resp.headers.get("Content-Range") or ""
             total = int(content_range.rsplit("/", 1)[-1]) if "/" in content_range else expected
@@ -208,6 +227,7 @@ def _download(
             mode = "wb"
         done = offset
         last_t = last_b = None
+        last_data_t = time.monotonic()  # 看门狗：最近一次真正拿到数据的时间
         speed = 0.0
         with open(part, mode) as fh:
             while True:
@@ -219,6 +239,11 @@ def _download(
                 fh.write(chunk)
                 done += len(chunk)
                 now = time.monotonic()
+                # 看门狗：用「上一块数据到现在」的间隔判断，必须先判断再刷新，
+                # 否则 last_data_t=now 会让差值恒为 0、永远不触发。
+                if now - last_data_t > 60:
+                    raise RuntimeError(f"下载源 60 秒无数据（{done}/{total} 字节），换源重试")
+                last_data_t = now  # 有数据进来就刷新，慢速流不会误触发
                 if last_t is None:
                     last_t, last_b = now, done
                 elif now - last_t >= 0.5:
@@ -265,7 +290,7 @@ def ensure_model(
 
     last_error: Exception | None = None
     for base in _endpoints(model_key):
-        host = base.split("://", 1)[-1].split("/")[0]
+        host = _host_of(base)
         if on_status:
             on_status(f"正在从 {host} 下载 {spec['label']}（{expected / 1e9:.1f}GB，可断点续传）…")
         try:
@@ -284,7 +309,8 @@ def ensure_model(
             raise
         except Exception as e:  # noqa: BLE001 - 换下一个源继续试
             last_error = e
-            _dead_endpoints.add(base)
+            # 按 host 拉黑且有 TTL：TTL 过后自动复活，网络恢复后不用重启后端。
+            _dead_endpoints[host] = time.monotonic() + _DEAD_TTL_SEC
             logger.warning("从 %s 下载失败：%s", host, e)
     raise RuntimeError(f"模型下载失败（已试过官方源与国内镜像）：{last_error}")
 

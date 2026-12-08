@@ -67,6 +67,9 @@ export default function LiveRecorder({
   const recRef = useRef<Recording | null>(null)
   const stoppedRef = useRef(false)
   const listRef = useRef<HTMLDivElement>(null)
+  const wallStartRef = useRef(0)
+  /** StrictMode 双 mount / 快速重开时，丢弃旧会话迟到的响应，避免串台。 */
+  const generationRef = useRef(0)
 
   function detach() {
     if (timerRef.current) {
@@ -92,6 +95,7 @@ export default function LiveRecorder({
     const chunks = pendingRef.current
     if (chunks.length === 0) return
     pendingRef.current = []
+    const generation = generationRef.current
     const total = chunks.reduce((n, c) => n + c.length, 0)
     const merged = new Float32Array(total)
     let offset = 0
@@ -104,24 +108,36 @@ export default function LiveRecorder({
     sendingRef.current = true
     try {
       const res = await api.sendLiveChunk(rec.project_id, rec.id, pcm)
+      if (generation !== generationRef.current) return
       if (res.error) setError(res.error)
       // 后端每次返回整份句子（说话人标签会随后续句子重算），这里整体替换而不是追加。
       if (res.sentences?.length) setSentences(res.sentences)
       if (res.duration_sec) setSeconds(res.duration_sec)
     } catch (e) {
-      setError(`发送音频失败：${String(e)}`)
+      if (generation !== generationRef.current) return
+      // 关键：发送失败必须把这段 PCM 放回队首，否则这一秒的音频永久丢失，
+      // 后端时长/commit 跟不上，用户看到的现象就是「录几秒就断」。
+      pendingRef.current = [merged, ...pendingRef.current]
+      setError(`发送音频失败，正在重试：${String(e)}`)
     } finally {
       sendingRef.current = false
+      // 不依赖后端的 duration_sec 驱动计时：后端忙于模型推理时该值可能停滞，
+      // 前端用墙上时钟自己走秒，界面不会看起来「卡在 3 秒」。
+      if (generation === generationRef.current && wallStartRef.current) {
+        setSeconds((Date.now() - wallStartRef.current) / 1000)
+      }
     }
   }
 
   async function start() {
+    const generation = ++generationRef.current
     setStatus('init')
     setError('')
     setSentences([])
     setSeconds(0)
     stoppedRef.current = false
     pendingRef.current = []
+    wallStartRef.current = 0
     try {
       const { recording, asr_model } = await api.startLive(projectId, '')
       recRef.current = recording
@@ -158,7 +174,14 @@ export default function LiveRecorder({
       sourceRef.current = source
       processorRef.current = processor
 
-      timerRef.current = setInterval(() => void flush(), 1000)
+      wallStartRef.current = Date.now()
+      timerRef.current = setInterval(() => {
+        void flush()
+        if (generation === generationRef.current) {
+          setSeconds((Date.now() - wallStartRef.current) / 1000)
+        }
+      }, 250)
+      if (generation !== generationRef.current) return
       setStatus('recording')
     } catch (e) {
       detach()
@@ -179,6 +202,7 @@ export default function LiveRecorder({
   async function stop() {
     if (stoppedRef.current) return
     stoppedRef.current = true
+    generationRef.current += 1 // 后续迟到的响应不再更新 UI
     setStatus('stopping')
     detach()
     const rec = recRef.current
@@ -204,6 +228,7 @@ export default function LiveRecorder({
   useEffect(() => {
     void start()
     return () => {
+      generationRef.current += 1 // 卸载后迟到的响应不再 setState
       // 用户直接关窗口时也要停麦；有会话就尽力收尾，避免后端留下半截 PCM。
       detach()
       const rec = recRef.current

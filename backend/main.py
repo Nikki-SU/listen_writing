@@ -42,6 +42,35 @@ HOST = "0.0.0.0"  # 局域网节点需要被其他机器访问；非局域网接
 # 用于诊断「文件写到了另一个文件夹，所以怎么更新都不生效」。
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
+
+def _self_update_target(rel: str) -> Path | None:
+    """把页面给出的相对路径翻译成 PROJECT_ROOT 内的安全目标；越界返回 None。
+
+    更新内容来自页面（可能来自任意来源的构建产物），绝不允许借此写进 data/、
+    .runtime/ 或项目目录之外的任何位置。只放行嵌入清单会用到的几类路径。
+    """
+    if not isinstance(rel, str) or not rel or "\\" in rel or rel.startswith("/"):
+        return None
+    parts = rel.split("/")
+    if any(p in ("", ".", "..") or p.startswith(".") for p in parts):
+        return None
+    if parts[0] == "backend":
+        if len(parts) != 2 or not parts[1].endswith(".py"):
+            return None
+    else:
+        if len(parts) != 1 or not (
+            rel in ("requirements.txt", "README.md")
+            or rel.endswith((".bat", ".sh", ".command"))
+        ):
+            return None
+    target = (PROJECT_ROOT / rel).resolve()
+    try:
+        target.relative_to(PROJECT_ROOT.resolve())
+    except ValueError:
+        return None
+    return target
+
+
 # 上传格式白名单：由 PyAV（faster-whisper 内部解码层）原生解码，用户无需自己转格式。
 # 改这里必须同步：前端 api.formatOf、App.tsx 的 input accept、API_CONTRACT.md R-1。
 AUDIO_FORMATS = ("wav", "mp3", "m4a", "wma", "flac", "ogg", "opus", "aac", "aiff")
@@ -3214,6 +3243,69 @@ class Handler(BaseHTTPRequestHandler):
                 str(data.get("name") or ""),
                 device,
             ))
+            return
+
+        if path == "/api/self-update":
+            # 让正在运行的后端自己把新版本写到 PROJECT_ROOT：无论用户从哪个文件夹的
+            # start-windows.bat 启动，更新都落在后端实际运行的目录，从根上消除
+            # 「浏览器 FileSystemDirectoryHandle 指向新目录、后端却跑旧目录」的错位。
+            # data/ 与 .runtime/ 不在放行清单里，用户录音和模型不受影响。
+            # 旧版后端没有这个接口，会返回 404 —— 前端据此回退到浏览器写文件。
+            try:
+                data = self._read_json_body()
+            except ValueError:
+                self._send_json({"error": "invalid body"}, status=400)
+                return
+            if data is None:
+                return
+            files = data.get("files")
+            if not isinstance(files, list) or len(files) > 200:
+                self._send_json({"error": "files 必须是文件数组（最多 200 项）"}, status=400)
+                return
+            plan: list[tuple[Path, str, bool, bool]] = []
+            seen: set[str] = set()
+            for item in files:
+                if not isinstance(item, dict):
+                    self._send_json({"error": "文件项格式错误"}, status=400)
+                    return
+                rel, content = item.get("path"), item.get("content")
+                if not isinstance(content, str):
+                    self._send_json({"error": f"{rel} 缺少文本内容"}, status=400)
+                    return
+                target = _self_update_target(rel)
+                if target is None:
+                    self._send_json({"error": f"不允许写入的路径：{rel}"}, status=400)
+                    return
+                if rel in seen:
+                    self._send_json({"error": f"重复的文件路径：{rel}"}, status=400)
+                    return
+                seen.add(rel)
+                plan.append((target, content, bool(item.get("launcher")), bool(item.get("promote"))))
+            written: list[str] = []
+            launcher_stale: list[str] = []
+            try:
+                for target, content, launcher, promote in plan:
+                    rel = target.relative_to(PROJECT_ROOT.resolve()).as_posix()
+                    current = target.read_text(encoding="utf-8") if target.exists() else None
+                    if launcher:
+                        # 入口脚本不可热覆盖（cmd/bash 边读边执行），只登记。
+                        if current != content:
+                            launcher_stale.append(rel)
+                        continue
+                    out = Path(str(target) + ".new") if promote else target
+                    if current == content and not (promote and Path(str(target) + ".new").exists()):
+                        continue
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                    # 先写同目录临时文件再原子替换，避免中途断电留下半截 Python 文件
+                    # 让下次启动直接 SyntaxError。
+                    tmp = Path(str(out) + ".tmp")
+                    tmp.write_text(content, encoding="utf-8", newline="")
+                    tmp.replace(out)
+                    written.append(rel)
+            except OSError as e:
+                self._send_json({"error": f"写入失败：{e}"}, status=500)
+                return
+            self._send_json({"written": written, "launcherStale": launcher_stale, "root": str(PROJECT_ROOT)})
             return
 
         if path == "/api/restart":

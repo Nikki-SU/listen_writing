@@ -81,6 +81,34 @@ export async function restartBackend(): Promise<boolean> {
   }
 }
 
+export type SelfUpdateFile = {
+  path: string
+  content: string
+  launcher?: boolean
+  promote?: boolean
+}
+export type SelfUpdateResult = { written: string[]; launcherStale: string[]; root: string }
+
+/**
+ * 让正在运行的后端把新版本文件写进它自己的 PROJECT_ROOT。
+ * 这样无论用户从哪个文件夹的 bat 启动，更新都落在后端实际运行的目录，
+ * 不再依赖浏览器记住的目录句柄（它可能与后端目录同名却是两个不同文件夹）。
+ * 返回 null 表示旧版后端还没有 /api/self-update（404 或网络失败），调用方回退旧流程。
+ */
+export async function selfUpdateApi(files: SelfUpdateFile[]): Promise<SelfUpdateResult | null> {
+  try {
+    const res = await fetch(`${BACKEND}/api/self-update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ files }),
+    })
+    if (res.status === 404) return null
+    return (await json<SelfUpdateResult>(res)) as SelfUpdateResult
+  } catch {
+    return null
+  }
+}
+
 /** 手机/平板叶子节点配对信息（仅本机可见）：局域网地址 + 6 位配对码。 */
 export async function fetchLeafInfo(): Promise<{ code: string; urls: string[]; port: number }> {
   return json(await fetch(`${BACKEND}/api/leaf/info`))
@@ -1301,16 +1329,25 @@ export async function sendLiveChunk(
   recordingId: string,
   chunk: ArrayBuffer,
 ): Promise<{ sentences: Sentence[]; duration_sec: number; error?: string }> {
-  return json(
-    await fetch(
-      `${BACKEND}/api/projects/${projectId}/recordings/${recordingId}/live/chunk`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/octet-stream' },
-        body: chunk,
-      },
-    ),
-  )
+  const ctrl = new AbortController()
+  // 转写慢时不让请求无限挂起：超时后 LiveRecorder 会把这段音频回填重发，
+  // 而不是卡住 sendingRef 导致后面所有音频都发不出去（此前录音几秒就停的根因之一）。
+  const timer = setTimeout(() => ctrl.abort(), 60000)
+  try {
+    return await json(
+      await fetch(
+        `${BACKEND}/api/projects/${projectId}/recordings/${recordingId}/live/chunk`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: chunk,
+          signal: ctrl.signal,
+        },
+      ),
+    )
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 export async function stopLive(

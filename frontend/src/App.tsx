@@ -443,77 +443,79 @@ export default function App() {
 
   async function onUpdate() {
     setUpd('updating')
-    setUpdText('正在写入本地文件…')
-    setUpdProgress({ done: 0, total: BOOTSTRAP_FILES.filter((f) => !f.launcher).length })
+    setUpdText('正在把新版本写入本地后端…')
+    const total = BOOTSTRAP_FILES.filter((f) => !f.launcher).length
+    setUpdProgress({ done: 0, total })
     try {
-      let dir = await loadDirHandle()
-      if (!dir || !(await ensureWritePermission(dir))) {
-        // 没有记住文件夹，或用户这次没给写入权限：让用户重新选一次（仍是点击触发）
-        dir = await pickDirectory()
-        await saveDirHandle(dir)
-      }
-
-      // 写之前先确认选的是正在运行的那个文件夹：写到别处会导致「更新成功但永不生效」。
+      // 让正在运行的后端把新文件写进它自己的 PROJECT_ROOT：无论用户从哪个文件夹的
+      // start-windows.bat 启动，更新都落在后端实际运行的目录，不再依赖浏览器记住的
+      // 目录句柄（换工作区后句柄与后端目录可能同名却是两个完全不同的文件夹）。
       const running = await api.fetchVersion().catch(() => null)
-      const runningName = running?.root ? running.root.split(/[\\/]/).filter(Boolean).pop() : ''
-      if (runningName && dir.name !== runningName) {
-        const proceed = window.confirm(
-          `你选择的文件夹是「${dir.name}」，但正在运行的程序在「${runningName}」。` +
-          `写到别的文件夹不会让当前程序更新。确定要继续写入「${dir.name}」吗？`,
-        )
-        if (!proceed) {
-          setUpd('available')
-          setUpdText('')
-          return
-        }
-      }
-
-      const res = await applyUpdate(dir, (done) =>
-        setUpdProgress({ done, total: BOOTSTRAP_FILES.filter((f) => !f.launcher).length }),
+      const selfRes = await api.selfUpdateApi(
+        BOOTSTRAP_FILES.map((f) => ({
+          path: f.path,
+          content: f.content,
+          launcher: f.launcher,
+          promote: f.promote,
+        })),
       )
-      const launcherNote = res.launcherStale.length
-        ? `启动器脚本有更新（${res.launcherStale.join('、')}），请回到引导页重新点一次「写入启动文件」覆盖它们。`
+      let changed: number
+      let launcherStale: string[]
+      let writtenRoot = running?.root || ''
+      if (selfRes) {
+        changed = selfRes.written.length
+        launcherStale = selfRes.launcherStale
+        writtenRoot = selfRes.root
+        setUpdProgress({ done: total, total })
+      } else {
+        // 旧版后端还没有 /api/self-update：回退到浏览器写文件，这是最后一次
+        // 仍需用户选对文件夹的路径，更新成功后下次就能走上面的自更新接口。
+        setUpdText('正在写入本地文件…（旧版后端，需要确认文件夹）')
+        let dir = await loadDirHandle()
+        if (!dir || !(await ensureWritePermission(dir))) {
+          dir = await pickDirectory()
+          await saveDirHandle(dir)
+        }
+        const res = await applyUpdate(dir, (done) =>
+          setUpdProgress({ done, total }),
+        )
+        changed = res.changed
+        launcherStale = res.launcherStale
+        writtenRoot = dir.name
+      }
+      const launcherNote = launcherStale.length
+        ? `启动器脚本有更新（${launcherStale.join('、')}），请回到引导页重新点一次「写入启动文件」覆盖它们。`
         : ''
 
       // 只有后端代码真的落后才重启本地进程：纯页面更新、只改了启动脚本/说明时
       // 不重启，避免每次发版都打断正在录音/转写的用户。
-      // 这里用写入前抓到的 `running`：它代表正在内存里跑的那份代码。
       const needRestart = running ? backendOutdated(running) : true
 
       if (!needRestart) {
-        // 只写了页面/说明/版本常量，本进程不用重启；记下已应用版本，
-        // 避免前端段暂时还是旧值时每次启动都重复弹提示。
         markBundleApplied()
-        if (res.launcherStale.length) {
+        if (launcherStale.length) {
           setUpd('manual')
-          setUpdText(`已更新 ${res.changed} 个文件，后端无需重启。${launcherNote}`)
+          setUpdText(`已更新 ${changed} 个文件，后端无需重启。${launcherNote}`)
         } else {
-          // 本次只是页面/说明文件更新：不弹阻塞提示，直接回到界面。
           setUpd('idle')
           setUpdText('')
         }
         return
       }
 
-      // 只要运行中的后端版本落后就重启；但用户可能已经把文件写对了、只是上次
-      // 重启没成功（或手动启动的后端还在跑旧代码）。这种情况不能只丢一句「请手动
-      // 重启」——先再尝试一次自动重启，成功就自动接上。
       const restarted = await api.restartBackend()
       if (!restarted) {
-        // 旧版后端还没有 /api/restart：这次只能手动重启，之后就能自动重启
         setUpd('manual')
         setUpdText(
-          `已更新 ${res.changed} 个文件。${launcherNote} ` +
+          `已更新 ${changed} 个文件。${launcherNote} ` +
           '请关闭启动窗口，再双击 start-windows.bat / start.sh（本次需手动重启，之后会自动重启）。',
         )
         return
       }
 
       setUpd('restarting')
-      setUpdText(`已更新 ${res.changed} 个文件，正在重启后端…${launcherNote}`)
+      setUpdText(`已更新 ${changed} 个文件，正在重启后端…${launcherNote}`)
       setRestarting(true)
-      // 首次更新可能触发模型下载（约 500MB），启动会明显变慢；
-      // 一分钟还没起来就先解释原因，避免用户以为卡死而关掉窗口。
       const slowTimer = setTimeout(() => {
         setUpdText(`正在重启本地后端…如果这是首次下载语音模型（约 500MB），需要几分钟，请保持启动窗口开启。${launcherNote}`)
       }, 60000)
@@ -526,17 +528,16 @@ export default function App() {
         return
       }
 
-      // 起来了还要确认「起来的是不是刚更新的那份代码」。常见坑：用户把文件写到了
-      // 另一个文件夹（比如旧的下载目录），启动器却仍在跑原先那份，于是版本永远不前进。
+      // 起来了还要确认「起来的是不是刚更新的那份代码」。
       const after = await api.fetchVersion().catch(() => null)
       if (after && (isOutdated(after) || backendOutdated(after))) {
-        const picked = dir.name
-        const running = after.root ? after.root.split(/[\\/]/).filter(Boolean).pop() : ''
+        const picked = writtenRoot.split(/[\\/]/).filter(Boolean).pop() || writtenRoot
+        const runningName = after.root ? after.root.split(/[\\/]/).filter(Boolean).pop() : ''
         setUpd('manual')
         setUpdText(
-          `文件已写入「${picked}」，但重启后的本地程序仍是旧版本（frontend ${after.frontend} / backend ${after.backend}）。` +
-          (running && running !== picked
-            ? `正在运行的程序在「${running}」文件夹，和刚才选择的不一致。请关掉窗口，到「${running}」里双击启动器，或重新打开引导页写入到该文件夹。`
+          `文件已写入「${picked || '本地后端目录'}」，但重启后的本地程序仍是旧版本（frontend ${after.frontend} / backend ${after.backend}）。` +
+          (runningName && runningName !== picked
+            ? `正在运行的程序在「${runningName}」文件夹。请关掉窗口，到「${runningName}」里双击启动器，或重新打开引导页写入到该文件夹。`
             : '请关闭启动窗口后重新双击启动器；若仍不更新，请打开引导页重新写入一次。'),
         )
         return

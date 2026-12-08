@@ -101,7 +101,8 @@ DEFAULT_ASR_MODEL = "whisper-small"
 def _runtime_available(engine: str) -> bool:
     """本机是否装了该引擎需要的运行时（依赖由启动器安装）。"""
     if engine == "faster-whisper":
-        return True
+        # 不能无条件 True：否则设置页显示可用，转写时才报缺依赖。
+        return importlib.util.find_spec("faster_whisper") is not None
     if engine == "sensevoice":
         return importlib.util.find_spec("sherpa_onnx") is not None
     if engine == "qwen3-asr":
@@ -309,7 +310,13 @@ class FasterWhisperTranscriber(Transcriber):
         cache_root = Path(cache_dir) / f"models--Systran--faster-whisper-{self.size}" / "snapshots"
         if cache_root.is_dir():
             for snapshot in cache_root.iterdir():
+                # faster-whisper 下载的模型文件是 model.bin；huggingface_hub 1.x
+                # 还可能以 .gguf 或符号链接形式落盘，都算「已下载」，别再提示下载。
                 if (snapshot / "model.bin").is_file():
+                    return False
+                if any(snapshot.glob("*.gguf")):
+                    return False
+                if any(p.is_symlink() and p.name.startswith("model") for p in snapshot.iterdir()):
                     return False
         return True
 

@@ -12,6 +12,7 @@ embedding 未就绪（模型没下载）时，kb_search 自动只用 BM25，界�
 import json
 import os
 import threading
+import time
 from collections import OrderedDict
 from pathlib import Path
 
@@ -93,7 +94,9 @@ def ensure_model(key: str, on_status=None, on_progress=None, should_stop=None) -
             raise
         except Exception as e:  # noqa: BLE001 - 换源
             last_error = e
-            llm._dead_endpoints.add(url)
+            # llm._endpoints 现按 host 过滤，这里也要按 host 记，口径一致；
+            # 带 TTL 的拉黑能在网络恢复后自动重试（dict 值 = 到期时间）。
+            llm._dead_endpoints[host] = time.monotonic() + llm._DEAD_TTL_SEC
     raise RuntimeError(f"向量模型下载失败：{last_error}")
 
 
