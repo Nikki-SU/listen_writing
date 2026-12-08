@@ -156,6 +156,7 @@ if ! "$PY" -c "import llama_cpp" >/dev/null 2>&1; then
   # 先用 ghfast / ghproxy 加速器下载官方 wheel，官方 GitHub 兜底。
   AI_WHEEL="${TMPDIR:-/tmp}/llama_cpp_python-0.3.36-py3-none-win_amd64.whl"
   AI_SHA="ae5e88a2cf464e5a2dde7c8898c2d5c71cc24d03cac6396bf7509456bde0b9fb"
+  AI_SIZE=7767370
   AI_BASE="https://github.com/abetlen/llama-cpp-python/releases/download/v0.3.36/llama_cpp_python-0.3.36-py3-none-win_amd64.whl"
   ai_ok=0
   for src in \
@@ -172,13 +173,17 @@ if ! "$PY" -c "import llama_cpp" >/dev/null 2>&1; then
     else
       break
     fi
+    # A slow proxy may return an HTML error page that curl -f still accepts.
+    [ "$(wc -c < "$AI_WHEEL" | tr -d ' ')" = "$AI_SIZE" ] || continue
     if command -v sha256sum >/dev/null 2>&1; then
       [ "$(sha256sum "$AI_WHEEL" | cut -d' ' -f1)" = "$AI_SHA" ] || continue
     elif command -v shasum >/dev/null 2>&1; then
       [ "$(shasum -a 256 "$AI_WHEEL" | cut -d' ' -f1)" = "$AI_SHA" ] || continue
     fi
+    # Install from the local wheel; its dependencies come from a domestic mirror.
     if "$PY" -m pip install --disable-pip-version-check --no-warn-script-location \
-      --no-index "$AI_WHEEL" >>.runtime/install.log 2>&1; then
+      --timeout 30 --retries 2 "$AI_WHEEL" \
+      -i https://mirrors.huaweicloud.com/repository/pypi/simple >>.runtime/install.log 2>&1; then
       ai_ok=1
       break
     fi

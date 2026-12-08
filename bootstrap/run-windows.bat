@@ -272,26 +272,46 @@ rem ---------------------------------------------------------------
 :fetch_ai_wheel
 set "AIWHEEL=%TEMP%\llama_cpp_python-0.3.36-py3-none-win_amd64.whl"
 set "AISHA=ae5e88a2cf464e5a2dde7c8898c2d5c71cc24d03cac6396bf7509456bde0b9fb"
+set "AISIZE=7767370"
 set "AIBASE=https://github.com/abetlen/llama-cpp-python/releases/download/v0.3.36/llama_cpp_python-0.3.36-py3-none-win_amd64.whl"
-for %%S in ("https://ghfast.top/%AIBASE%" "https://ghproxy.net/%AIBASE%" "%AIBASE%") do (
-  del /q "%AIWHEEL%" 2>nul
-  echo        Trying %%S
-  where curl >nul 2>nul
-  if errorlevel 1 goto ai_wheel_ps
-  curl -L --fail --connect-timeout 10 --speed-limit 1024 --speed-time 20 --retry 2 --retry-delay 2 -o "%AIWHEEL%" %%~S
-  if errorlevel 1 goto ai_wheel_next
-  goto ai_wheel_verify
-  :ai_wheel_ps
-  powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Invoke-WebRequest -Uri %%~S -OutFile $env:AIWHEEL -UseBasicParsing } catch { exit 1 }"
-  if errorlevel 1 goto ai_wheel_next
-  :ai_wheel_verify
-  powershell -NoProfile -ExecutionPolicy Bypass -Command "$h=(Get-FileHash -Algorithm SHA256 -Path $env:AIWHEEL).Hash.ToLower(); if ($h -ne '%AISHA%') { exit 1 }"
-  if errorlevel 1 goto ai_wheel_next
-  "%PY%" -m pip install --disable-pip-version-check --no-warn-script-location --no-index "%AIWHEEL%" >>".runtime\install.log" 2>&1
-  if errorlevel 1 goto ai_wheel_next
-  exit /b 0
-  :ai_wheel_next
-)
+set "AISRC1=https://ghfast.top/%AIBASE%"
+set "AISRC2=https://ghproxy.net/%AIBASE%"
+set "AISRC3=%AIBASE%"
+set /a AIIDX=1
+
+rem Do NOT put labels inside a "for ... do (" block: cmd rejects them with
+rem ") was unexpected at this time." Use a goto-driven loop with top-level labels.
+:ai_wheel_loop
+if "%AIIDX%"=="1" set "AISRC=%AISRC1%"
+if "%AIIDX%"=="2" set "AISRC=%AISRC2%"
+if "%AIIDX%"=="3" set "AISRC=%AISRC3%"
+if "%AIIDX%"=="4" goto ai_wheel_fail
+echo        Trying %AISRC%
+del /q "%AIWHEEL%" 2>nul
+where curl >nul 2>nul
+if errorlevel 1 goto ai_wheel_ps
+curl -L --fail --connect-timeout 10 --speed-limit 1024 --speed-time 20 --retry 2 --retry-delay 2 -o "%AIWHEEL%" "%AISRC%"
+if errorlevel 1 goto ai_wheel_next
+goto ai_wheel_verify
+
+:ai_wheel_ps
+powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Invoke-WebRequest -Uri '%AISRC%' -OutFile $env:AIWHEEL -UseBasicParsing } catch { exit 1 }"
+if errorlevel 1 goto ai_wheel_next
+
+:ai_wheel_verify
+rem Size check first: a slow proxy may feed an HTML error page that curl -f
+rem still accepts. Reject it before hashing (verified wheel is 7,767,370 B).
+for %%F in ("%AIWHEEL%") do if %%~zF NEQ %AISIZE% goto ai_wheel_next
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$h=(Get-FileHash -Algorithm SHA256 -Path $env:AIWHEEL).Hash.ToLower(); if ($h -ne '%AISHA%') { exit 1 }"
+if errorlevel 1 goto ai_wheel_next
+"%PY%" -m pip install --disable-pip-version-check --no-warn-script-location --timeout 30 --retries 2 "%AIWHEEL%" -i https://mirrors.huaweicloud.com/repository/pypi/simple >>".runtime\install.log" 2>&1
+if not errorlevel 1 exit /b 0
+
+:ai_wheel_next
+set /a AIIDX+=1
+goto ai_wheel_loop
+
+:ai_wheel_fail
 echo        [WARN] Could not fetch the AI wheel from any accelerator.
 exit /b 1
 
