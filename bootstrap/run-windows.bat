@@ -91,12 +91,14 @@ if not exist "%PY%" goto runtime_missing
 rem Create desktop + startup shortcuts once. Startup uses cmd.exe with LW_SILENT=1
 rem (environment variable, not an argument) so it works even with old launchers that
 rem do not forward %*. Running this again upgrades shortcuts from older versions.
-if exist ".runtime\shortcuts_v2" goto install_deps
+if exist ".runtime\shortcuts_v3" goto install_deps
 if exist ".runtime\no_shortcuts" goto install_deps
 echo [2.5/4] Creating desktop and startup shortcuts ...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$ws=New-Object -ComObject WScript.Shell; $d=[Environment]::GetFolderPath('Desktop'); $s=[Environment]::GetFolderPath('Startup'); $t=Join-Path $env:LWDIR 'start-windows.bat'; $q=[char]34; $a=$ws.CreateShortcut((Join-Path $d 'Listen Writing.lnk')); $a.TargetPath=$env:APPURL; $a.Save(); $b=$ws.CreateShortcut((Join-Path $s 'Listen Writing Backend.lnk')); $b.TargetPath=($env:SystemRoot+'\System32\cmd.exe'); $b.WorkingDirectory=$env:LWDIR; $b.Arguments=('/c set '+$q+'LW_SILENT=1'+$q+' & call '+$q+$t+$q); $b.WindowStyle=7; $b.Save()"
+if exist "app-icon.b64" powershell -NoProfile -ExecutionPolicy Bypass -Command "try { $b=[Convert]::FromBase64String(((Get-Content -Raw -LiteralPath 'app-icon.b64').Trim())); [IO.File]::WriteAllBytes((Join-Path $env:LWDIR 'app-icon.ico'),$b) } catch { }"
+echo [2.6/4] Creating desktop and startup shortcuts ...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ws=New-Object -ComObject WScript.Shell; $d=[Environment]::GetFolderPath('Desktop'); $s=[Environment]::GetFolderPath('Startup'); $t=Join-Path $env:LWDIR 'start-windows.bat'; $ic=Join-Path $env:LWDIR 'app-icon.ico'; $q=[char]34; $a=$ws.CreateShortcut((Join-Path $d 'Listen Writing.lnk')); $a.TargetPath=($env:SystemRoot+'\\System32\\cmd.exe'); $a.WorkingDirectory=$env:LWDIR; $a.Arguments=('/c call '+$q+$t+$q); if (Test-Path -LiteralPath $ic) { $a.IconLocation=($ic+',0') }; $a.Save(); $b=$ws.CreateShortcut((Join-Path $s 'Listen Writing Backend.lnk')); $b.TargetPath=($env:SystemRoot+'\\System32\\cmd.exe'); $b.WorkingDirectory=$env:LWDIR; $b.Arguments=('/c set '+$q+'LW_SILENT=1'+$q+' & call '+$q+$t+$q); $b.WindowStyle=7; if (Test-Path -LiteralPath $ic) { $b.IconLocation=($ic+',0') }; $b.Save()"
 if errorlevel 1 goto shortcuts_failed
-type nul > ".runtime\shortcuts_v2"
+type nul > ".runtime\shortcuts_v3"
 goto install_deps
 
 :shortcuts_failed
@@ -227,6 +229,7 @@ exit /b 0
 echo Removing desktop and startup shortcuts ...
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$ws=New-Object -ComObject WScript.Shell; $d=[Environment]::GetFolderPath('Desktop'); $s=[Environment]::GetFolderPath('Startup'); Remove-Item (Join-Path $d 'Listen Writing.lnk') -ErrorAction SilentlyContinue; Remove-Item (Join-Path $s 'Listen Writing Backend.lnk') -ErrorAction SilentlyContinue"
 if exist ".runtime\shortcuts_v2" del /q ".runtime\shortcuts_v2"
+if exist ".runtime\shortcuts_v3" del /q ".runtime\shortcuts_v3"
 if exist ".runtime\shortcuts_created" del /q ".runtime\shortcuts_created"
 type nul > ".runtime\no_shortcuts"
 echo Done. The app will no longer auto-start at login.

@@ -60,7 +60,7 @@ def _self_update_target(rel: str) -> Path | None:
     else:
         if len(parts) != 1 or not (
             rel in ("requirements.txt", "README.md")
-            or rel.endswith((".bat", ".sh", ".command"))
+            or rel.endswith((".bat", ".sh", ".command", ".b64"))
         ):
             return None
     target = (PROJECT_ROOT / rel).resolve()

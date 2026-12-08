@@ -10,8 +10,8 @@
 双击 `start-windows.bat`。
 
 首次成功启动后会：
-- 在桌面创建「Listen Writing」图标（直接打开工作台页面）；
-- 在开机启动项里创建「Listen Writing Backend」快捷方式（静默启动后端，不弹浏览器）。
+- 在桌面创建「Listen Writing」图标（带专属图标；双击即启动后端并打开工作台页面）；
+- 在开机启动项里创建「Listen Writing Backend」快捷方式（同样带图标，静默启动后端，不弹浏览器）。
 
 以后点桌面图标、或直接点 GitHub Pages 页面 / 书签，都会直接连上已经在后台运行的本地后端。
 如果关掉了后端窗口，再点桌面图标会停在引导页——此时重新双击 `start-windows.bat` 即可。

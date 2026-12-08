@@ -126,7 +126,7 @@ export default function BootstrapGuide({ onRetry, onClose }: { onRetry: () => vo
         <h2 style={{ fontSize: 15, margin: '0 0 8px' }}>第 2 步 · 运行启动器</h2>
         {isWindows() ? (
           <p style={{ fontSize: 13, color: '#666', margin: 0 }}>
-            打开刚选的文件夹，<strong>双击 start-windows.bat</strong>。首次会自动准备运行环境，并一次性下载本机配置允许的全部转写/AI 档位、向量模型与 PDF 转换组件（共约 12–20GB），请保持黑窗口开启。如果弹出「是否允许此应用更改设备」的窗口（安装微软运行库），点「是」。下载优先走国内镜像，不需要你开代理。<strong>成功启动后会在桌面创建「Listen Writing」图标，并加入开机启动</strong>：以后点桌面图标或直接打开工作台页面，都能直接用（后端会在开机时静默启动）。
+            打开刚选的文件夹，<strong>双击 start-windows.bat</strong>。首次会自动准备运行环境，并一次性下载本机配置允许的全部转写/AI 档位、向量模型与 PDF 转换组件（共约 12–20GB），请保持黑窗口开启。如果弹出「是否允许此应用更改设备」的窗口（安装微软运行库），点「是」。下载优先走国内镜像，不需要你开代理。<strong>成功启动后会在桌面创建带应用图标的「Listen Writing」快捷方式，并加入开机启动</strong>：以后双击桌面图标就会同时启动后端并打开工作台页面（后端也会在开机时静默启动）。
           </p>
         ) : isMac() ? (
           <p style={{ fontSize: 13, color: '#666', margin: 0 }}>
