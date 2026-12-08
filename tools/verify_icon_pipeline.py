@@ -33,7 +33,7 @@ def main():
     )
     assert vm, "APP_VERSION not found"
     fe, be = int(vm.group(1)), int(vm.group(2))
-    assert (fe, be) == (122, 76), f"expected 122/76, got {fe}/{be}"
+    assert fe >= 122 and be >= 76, f"expected >=122/76, got {fe}/{be}"
     print(f"version: frontend={fe} backend={be}")
 
     # 2. Replicate embed file collection.

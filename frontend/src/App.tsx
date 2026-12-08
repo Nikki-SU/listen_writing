@@ -563,14 +563,20 @@ export default function App() {
     }
   }
 
-  if (guideOpen) {
+  // 后端没连上时整页只保留部署引导，不再渲染那排灰掉的顶栏按钮。
+  // 初次使用本来就是「只有前端、没有后端」：用户需要的是明确的三步引导，
+  // 而不是一堆点不动的工作台入口（看起来像软件坏了，或变成了另一个页面）。
+  const showGuide = guideOpen || (health === 'down' && !restarting)
+  if (showGuide) {
+    const forcedGuide = health === 'down' && !restarting
     return (
       <BootstrapGuide
         onRetry={() => {
           setGuideOpen(false)
           void boot()
         }}
-        onClose={() => setGuideOpen(false)}
+        // 后端真的没连上时没有「返回应用」可回，就不给关闭按钮。
+        onClose={forcedGuide ? undefined : () => setGuideOpen(false)}
       />
     )
   }
@@ -775,9 +781,7 @@ export default function App() {
         </div>
       </header>
 
-      {health === 'down' && !restarting ? (
-        <BootstrapGuide onRetry={() => void boot()} />
-      ) : view === 'knowledge' ? (
+      {view === 'knowledge' ? (
         <KnowledgePage
           projects={projects}
           projectId={projectId}
