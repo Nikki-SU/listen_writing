@@ -1,11 +1,23 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { BOOTSTRAP_FILES, type BootstrapFile } from './bootstrapFiles'
-import { pickDirectory, saveDirHandle, writeAll } from './updater'
+import { loadDirHandle, pickDirectory, saveDirHandle, writeAll } from './updater'
 
-// 引导部署：后端离线时的首屏。用户全程只做三件事——
-// ① 点按钮写入启动文件 ② 双击/拖入启动器 ③ 等页面自动连上（对应工程纪律「点按钮就能完事」）。
+// 引导部署：后端离线时的首屏。
+//
+// 两种状态，用户只在第一次见到完整三步：
+// - fresh（从没装过）：① 点按钮写入启动文件 ② 双击启动器 ③ 等页面自动连上。
+// - installed（装过一次）：不再要求选文件夹，只显示「已安装，正在等待后端」并自动重连。
+//   「装过」的判据是 IndexedDB 里存过的目录句柄，或上次写入成功留下的本地标记；
+//   两者都没有（换电脑 / 换浏览器 / 无痕模式）才回到完整引导。
+//   这样直接开书签、后端崩溃重启、开机自启还没起好，都不会把用户再拽回「选文件夹」。
 
 type PickState = 'idle' | 'writing' | 'done' | 'error' | 'unsupported'
+type InstallState = 'checking' | 'installed' | 'fresh'
+
+// 写入成功后的本地标记：句柄可能被浏览器在隐私模式 / 清站点数据时清掉，
+// 标记作为兜底，避免「明明装过又让装一遍」。
+const WRITTEN_KEY = 'lw_bootstrap_written_v1'
+const DIRNAME_KEY = 'lw_bootstrap_dir_name_v1'
 
 function isWindows(): boolean {
   return /Windows/i.test(navigator.userAgent)
@@ -14,11 +26,38 @@ function isMac(): boolean {
   return /Macintosh|Mac OS X/i.test(navigator.userAgent)
 }
 
-async function writeBootstrapFiles(onProgress: (written: number) => void): Promise<void> {
+function readWritten(): boolean {
+  try {
+    return localStorage.getItem(WRITTEN_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function readDirName(): string {
+  try {
+    return localStorage.getItem(DIRNAME_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+function markWritten(dirName: string): void {
+  try {
+    localStorage.setItem(WRITTEN_KEY, '1')
+    if (dirName) localStorage.setItem(DIRNAME_KEY, dirName)
+  } catch {
+    // 隐私模式下 localStorage 可能不可写：只是少一个兜底标记，句柄仍在 IndexedDB。
+  }
+}
+
+async function writeBootstrapFiles(onProgress: (written: number) => void): Promise<string> {
   const dir = await pickDirectory()
   await writeAll(dir, onProgress)
   // 记住目录：以后页面检测到后端过期，可以一键写回，不用再次选文件夹
   await saveDirHandle(dir)
+  markWritten(dir.name)
+  return dir.name
 }
 
 function downloadFile(f: BootstrapFile): void {
@@ -39,7 +78,30 @@ const cardStyle = {
   textAlign: 'left' as const,
 }
 
+const pageStyle = {
+  display: 'flex',
+  flexDirection: 'column' as const,
+  alignItems: 'center',
+  gap: 16,
+  padding: '48px 24px 32px',
+  minHeight: '100vh',
+  boxSizing: 'border-box' as const,
+  overflowY: 'auto' as const,
+}
+
+const detailsStyle = {
+  marginTop: 10,
+  fontSize: 12,
+  color: '#666',
+  background: '#f8fafc',
+  border: '1px solid #e8ebf0',
+  borderRadius: 8,
+  padding: '8px 10px',
+}
+
 export default function BootstrapGuide({ onRetry, onClose }: { onRetry: () => void; onClose?: () => void }) {
+  const [install, setInstall] = useState<InstallState>('checking')
+  const [dirName, setDirName] = useState('')
   const [pick, setPick] = useState<PickState>('idle')
   const [written, setWritten] = useState(0)
   const [pickError, setPickError] = useState('')
@@ -50,12 +112,29 @@ export default function BootstrapGuide({ onRetry, onClose }: { onRetry: () => vo
       ? '双击 start-windows.bat'
       : 'bash start.sh'
 
+  // 判定「装过没有」：目录句柄在 IndexedDB 里就说明本浏览器写过启动文件。
+  // 只读句柄，不申请写权限——这里不需要写，也不该为一次状态检查弹权限框。
+  useEffect(() => {
+    let alive = true
+    void (async () => {
+      const handle = await loadDirHandle()
+      if (!alive) return
+      setDirName(readDirName() || handle?.name || '')
+      setInstall(readWritten() || handle !== null ? 'installed' : 'fresh')
+    })()
+    return () => {
+      alive = false
+    }
+  }, [])
+
   async function onPick() {
     setPick('writing')
     setPickError('')
     try {
-      await writeBootstrapFiles(setWritten)
+      const name = await writeBootstrapFiles(setWritten)
+      setDirName(name)
       setPick('done')
+      setInstall('installed')
     } catch (e) {
       if (e instanceof Error && e.message === 'unsupported') {
         setPick('unsupported')
@@ -68,20 +147,87 @@ export default function BootstrapGuide({ onRetry, onClose }: { onRetry: () => vo
     }
   }
 
+  if (install === 'checking') {
+    return (
+      <div
+        style={{
+          display: 'flex',
+          height: '100vh',
+          alignItems: 'center',
+          justifyContent: 'center',
+          color: '#8a8f98',
+          fontSize: 14,
+          background: '#f6f7f9',
+        }}
+      >
+        正在检查本机安装状态…
+      </div>
+    )
+  }
+
+  // ---------- 已安装：不再要求选文件夹，只等后端 ----------
+  if (install === 'installed') {
+    return (
+      <div className="scroll-hidden" style={pageStyle}>
+        {onClose && (
+          <button onClick={onClose} style={{ alignSelf: 'flex-start', fontSize: 13, padding: '4px 10px' }}>
+            ← 返回应用
+          </button>
+        )}
+        <header style={{ textAlign: 'center' }}>
+          <h1 style={{ margin: 0, fontSize: 22 }}>listen_writing</h1>
+          <p style={{ margin: '8px 0 0', fontSize: 14, color: '#555' }}>
+            本机已经安装过，不需要再准备启动文件。
+          </p>
+        </header>
+
+        <section style={cardStyle}>
+          <h2 style={{ fontSize: 15, margin: '0 0 8px' }}>已安装 · 正在等待本地后端</h2>
+          <p style={{ fontSize: 13, color: '#666', margin: '0 0 10px', lineHeight: 1.7 }}>
+            启动文件已写入{dirName ? <>「<strong>{dirName}</strong>」</> : '本机'}。双击桌面图标「Listen Writing」
+            或开机自启会在后台拉起后端；本页每 2 秒自动重连，连上后直接进入工作台，
+            <strong>不需要再选文件夹、也不需要重新写入</strong>。
+          </p>
+          <button onClick={onRetry} style={{ fontSize: 14, padding: '8px 16px' }}>
+            立即重连
+          </button>
+          <p style={{ fontSize: 12, color: '#999', margin: '10px 0 0', lineHeight: 1.7 }}>
+            一直连不上？确认启动窗口里出现了 <code>http://127.0.0.1:7850</code>；
+            窗口被关掉的话，双击桌面「Listen Writing」图标即可重新拉起。
+          </p>
+        </section>
+
+        <details style={detailsStyle}>
+          <summary style={{ cursor: 'pointer', color: '#245c9c' }}>需要重新写入启动文件 / 换一个文件夹？</summary>
+          <div style={{ marginTop: 8, lineHeight: 1.7 }}>
+            <p style={{ margin: '0 0 10px' }}>
+              只在文件夹被删掉、换电脑搬目录、或启动器提示需要重新写入时才需要。
+              重新写入会覆盖启动脚本，<strong>不会动 data/ 里的录音和转写稿</strong>。
+            </p>
+            {pick !== 'unsupported' && (
+              <button onClick={onPick} disabled={pick === 'writing'} style={{ fontSize: 13, padding: '6px 14px' }}>
+                {pick === 'writing'
+                  ? '写入中…'
+                  : pick === 'done'
+                    ? `已写入 ${written}/${BOOTSTRAP_FILES.length} 个文件（可重新写入）`
+                    : '重新选择文件夹并写入启动文件'}
+              </button>
+            )}
+            {pick === 'error' && <p style={{ fontSize: 13, color: '#b00020', margin: '8px 0 0' }}>写入失败：{pickError}</p>}
+            {pick === 'unsupported' && (
+              <p style={{ fontSize: 13, color: '#666', margin: 0 }}>
+                当前浏览器不支持一键写入，请换用 Chrome / Edge。
+              </p>
+            )}
+          </div>
+        </details>
+      </div>
+    )
+  }
+
+  // ---------- 首次安装：完整三步 ----------
   return (
-    <div
-      className="scroll-hidden"
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        gap: 16,
-        padding: '48px 24px 32px',
-        minHeight: '100vh',
-        boxSizing: 'border-box',
-        overflowY: 'auto',
-      }}
-    >
+    <div className="scroll-hidden" style={pageStyle}>
       {onClose && (
         <button onClick={onClose} style={{ alignSelf: 'flex-start', fontSize: 13, padding: '4px 10px' }}>
           ← 返回应用
@@ -98,7 +244,7 @@ export default function BootstrapGuide({ onRetry, onClose }: { onRetry: () => vo
       <section style={cardStyle}>
         <h2 style={{ fontSize: 15, margin: '0 0 8px' }}>第 1 步 · 把启动文件放进电脑（点按钮）</h2>
         <p style={{ fontSize: 13, color: '#666', margin: '0 0 10px' }}>
-          点击后选一个<strong>新建的空文件夹</strong>（比如「listen_writing」），启动文件会自动写进去。
+          点击后选一个<strong>新建的空文件夹</strong>（比如「listen_writing」），启动文件会自动写进去。这一步只做一次。
         </p>
         {pick !== 'unsupported' && (
           <button onClick={onPick} disabled={pick === 'writing'} style={{ fontSize: 14, padding: '8px 16px' }}>
