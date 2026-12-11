@@ -47,6 +47,7 @@ import type {
   RedactionSuggestion,
   ResegmentResult,
   Sentence,
+  Version,
   VersionDetail,
   VersionSummary,
 } from './types'
@@ -132,6 +133,9 @@ export default function App() {
   const [refreshHasBackend, setRefreshHasBackend] = useState(false)
   // 本地程序比页面新（缓存旧页面 / 版本回退）时的警告文案。
   const [rollbackWarn, setRollbackWarn] = useState('')
+  // 运行中后端的版本号（不是页面内置的）。用户看不到版本就无法判断
+  // 「更新到底生效了没有」——之前排查问题只能靠猜，所以必须显示出来。
+  const [runningVer, setRunningVer] = useState<Version | null>(null)
   const [guideOpen, setGuideOpen] = useState(false)
   // 共享任务不是弹层里的“小入口”：它和「我的录音」并列，是同一层级的常驻工作区。
   const [view, setView] = useState<'workspace' | 'collab' | 'knowledge'>('workspace')
@@ -170,6 +174,7 @@ export default function App() {
     if (!ok) return
     try {
       const v = await api.fetchVersion()
+      setRunningVer(v)
       setProjects(await api.listProjects())
       setError('')
       // 本地文件落后就提示写入：既包括后端代码（backend 段），也包括启动脚本 /
@@ -993,7 +998,11 @@ export default function App() {
         </div>
       )}
 
-      {settingsOpen && <SettingsPanel onClose={() => setSettingsOpen(false)} />}
+      {settingsOpen && <SettingsPanel
+          onClose={() => setSettingsOpen(false)}
+          runningVer={runningVer}
+          pageVer={BUNDLE_VERSION}
+        />}
       {liveOpen && projectId && (
         <LiveRecorder
           projectId={projectId}

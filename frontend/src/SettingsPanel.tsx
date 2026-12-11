@@ -11,9 +11,15 @@ import { ICON_BTN, DownloadIcon, RefreshIcon, StopIcon } from './icons'
 export default function SettingsPanel({
   onClose,
   onSaved,
+  runningVer,
+  pageVer,
 }: {
   onClose: () => void
   onSaved?: (s: AppSettings) => void
+  /** 运行中后端返回的版本；后端没连上时为 null。 */
+  runningVer?: { frontend: number; backend: number } | null
+  /** 页面自己内置的版本（这份 JS 是从线上加载的那一版）。 */
+  pageVer?: { frontend: number; backend: number }
 }) {
   const [payload, setPayload] = useState<SettingsPayload | null>(null)
   const [nick, setNick] = useState('')
@@ -176,6 +182,15 @@ export default function SettingsPanel({
       >
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
           <h2 style={{ margin: 0, fontSize: 18, flex: 1 }}>设置</h2>
+          {/* 版本号放在标题行：面板内容很长要滚动，放底部用户根本看不到，
+              而它正是判断「更新生效了没有」的唯一依据。 */}
+          <span style={{ fontSize: 11, color: 'var(--text-faint)', whiteSpace: 'nowrap' }}>
+            {pageVer && <>页面 {pageVer.frontend} · </>}
+            后端 {runningVer ? runningVer.backend : '未连接'}
+            {runningVer && pageVer && runningVer.backend !== pageVer.backend && (
+              <span style={{ color: 'var(--warning)' }}> · 待重启</span>
+            )}
+          </span>
           <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{saving ? '保存中…' : '改动自动保存'}</span>
           <button onClick={onClose} style={{ fontSize: 12, padding: '3px 10px', color: 'var(--text-secondary)' }}>
             关闭
