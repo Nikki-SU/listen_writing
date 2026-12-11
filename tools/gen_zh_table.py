@@ -1,206 +1,241 @@
-"""从 zhconv 提取繁→简映射，压缩成紧凑格式供内置使用。
+"""生成繁简双向转换表（zh_table.py）。
 
-为什么要提取而不是直接依赖 zhconv：
-  zhconv 在清华镜像上没有（实测 pip install zhconv 失败，只有官方源有）。
-  国内用户默认走镜像，装不上就整个功能失效。而 zhconv 的数据是 MediaWiki
-  的转换表（GPL 兼容），我们项目的 AGPL-3.0 可以内置，只需保留版权声明。
+为什么自己生成而不依赖 zhconv：
+  zhconv 在清华等国内镜像上装不上（实测 `No matching distribution`），
+  国内用户默认走镜像，装不上会让繁简转换整个失效。这里把数据编进仓库。
 
-为什么只提取单字映射：
-  ASR 误输出繁体时是整段繁体，单字级转换即可覆盖。词组级规则
-  （如「乾」→「干」vs「乾」保留）在单字表里靠「常见用法优先」处理。
-  这样数据从 532KB 压到约 10KB，可以安全嵌入前端 bundle。
+数据来源：zhconv 1.4.3 的 zhcdict.json（源自 MediaWiki 转换表）
+  zhconv: MIT License, Copyright (c) 2014-2017 Dingyuan Wang
+  MediaWiki 转换表: GNU GPL v2 or later
+  本项目以 AGPL-3.0 发布，与上述许可兼容。
+
+关键设计（这几点都是踩过的坑）：
+1. **双向都要**：用户在中国大陆默认简体，但港澳台用户或研究者引用繁体原文时
+   需要繁体。只做单向的话，选了「繁体」等于什么都不做。
+2. **简→繁必须合并三张表**（zh2Hant + zh2TW + zh2HK）：
+   单看 zh2Hant 覆盖不全，`发现`/`发展`/`后面` 都没有词组条目，
+   会被逐字转成「發現」这种看起来对、但 `头发` 会变「頭發」的错。
+3. **必须词组优先（最长匹配）**：
+   `发 → 發` 是单字映射，但「头发」必须是「頭髮」。
+   只做逐字替换，「头发」「干净」「面条」全错。
+   实测 zh2Hant 里单字没有一对多歧义，歧义全在词组层，
+   所以最长匹配就够了，不需要词性分析。
+4. **跳过恒等映射（k == v）**：
+   否则简体字也会进映射表，`has_traditional` 会把简体文本误判成繁体。
+5. **简→繁不能只靠反向查表**：
+   繁→简是一对一（多个繁体归并到一个简体），可以安全反向；
+   但简→繁是一对多（一个简体对应多个繁体），反向查会丢信息。
+   所以两个方向各自独立建表。
 """
+
+from __future__ import annotations
+
 import json
 from pathlib import Path
 
 SRC = Path(r"F:\dsh-acl-recovery\pkg_test\zhconv-1.4.3\zhconv\zhcdict.json")
 OUT = Path(r"F:\dsh-acl-recovery\listen_writing\backend\zh_table.py")
 
-d = json.loads(SRC.read_text(encoding="utf-8"))
-# 两张表都要用，它们分工不同（这是关键，之前只取一张导致大量字没转）：
-#   zh2Hans —— 「字形」转换：繁→简体字形。4700 个单字映射在这里。
-#              但不管用词差异（没有「網路→网络」）。
-#   zh2CN   —— 「繁→大陆」完整表：既有字形也含用词（網路→网络、資訊→信息）。
-#              但只有 2770 项、单字极少，不能单独用。
-# 合并顺序：先 zh2Hans 打底（覆盖字形），再用 zh2CN 覆盖（补用词）。
-zh2hans = d["zh2Hans"]
-zh2cn = d["zh2CN"]
-print(f"zh2Hans 表: {len(zh2hans)} 项, zh2CN 表: {len(zh2cn)} 项")
+# 简→繁：三张表合并。zh2TW / zh2HK 里有大量台湾/香港用词，
+# 合并后覆盖最广（11155 条，其中词组 7161）。
+S2T_TABLES = ("zh2Hant", "zh2TW", "zh2HK")
+# 繁→简：zh2Hans 是字形归并（9149），zh2CN 是中国大陆用词（2770）。
+# 必须两张都要：只用 zh2Hans 会漏「網路→网络」这类词，只用 zh2CN 又没有单字。
+T2S_TABLES = ("zh2Hans", "zh2CN")
 
-# 单字映射：key 长度为 1 的项
-single = {}
-# 多字词组：保留，但只留常用长度（2-4 字），太长的不实用
-multi = {}
-
-for k, v in list(zh2hans.items()) + list(zh2cn.items()):
-    # 跳过带标点/空白/数字的条目（转换表里有 "。陞" 这类上下文规则）
-    if any(ch in k for ch in "。，、；：！？「」『』（）《》 \t\n0123456789abcdefghijklmnopqrstuvwxyz"):
-        continue
-    if not v:
-        continue
-    # 关键：跳过「映射到自己」的条目。zh2Hans 表里有大量 简=简 的恒等映射，
-    # 留着会让 has_traditional() 把简体文本误判成繁体，也会让「无繁体残留」
-    # 这类校验永远失败（简体字本身也在表里）。
-    if k == v:
-        continue
-    if len(k) == 1:
-        # 一对一单字
-        if len(v) == 1:
-            single[k] = v
-    elif 2 <= len(k) <= 4 and len(v) <= 8:
-        multi[k] = v
-
-print(f"单字映射: {len(single)} 项")
-print(f"词组映射: {len(multi)} 项")
-
-# 「著」是多音字，任何表里都没有单字映射（MediaWiki 认为它在简体里也合法）。
-# 但访谈转写里「接著說」「看著他」的「著」必须转成「着」。按词组区分：
-#   著 zhe（助词，跟动词）→ 着      ：接著 看著 想著 說著 做著 站著 坐著
-#   著 zhù（著名、著作、显著）→ 保留：著名 著作 显著 著书 论著 原著 巨著
-_ZHE_WORDS = [
-    "接著", "看著", "想著", "說著", "做著", "站著", "坐著", "等著", "拿著",
-    "笑著", "走著", "跑著", "寫著", "讀著", "聽著", "望著", "睡著", "活著",
-    "忙著", "跟著", "圍著", "記著", "愛著", "唱著", "唸著", "用著", "帶者",
-]
-for w in _ZHE_WORDS:
-    if "著" in w:
-        multi[w] = w.replace("著", "着")
-
-# 台湾/香港用词 → 大陆用词。zh2CN 已包含大部分，这里补它漏掉的常见项
-# （实测 zh2CN 里没有 網路/資訊/軟體/檔案，但大陆用户看到「网路」「资讯」
-#  会觉得别扭，访谈稿里这些词又很常见）。
+# 台湾/香港特有词，zh2CN 没覆盖到的。这些词在中国大陆文本里根本不会出现，
+# 但港澳台用户的稿子里很常见，不转就是错的。
+#
+# 注意「資料夾」这类：zh2CN 有「資料→数据」，单字表有「夾→夹」，
+# 组合起来会得到「数据夹」——技术上"对"，但大陆没人这么说，实际是「文件夹」。
+# 这类复合词必须整词覆盖，否则会造出一堆看着像中文、实际不通的词。
 _TERM_FIX = {
     "網路": "网络", "資訊": "信息", "軟體": "软件", "硬體": "硬件",
-    "程式": "程序", "檔案": "文件", "資料": "数据", "預設": "默认",
+    "程式碼": "代码", "程式": "程序", "檔案": "文件", "資料夾": "文件夹",
+    "資料": "数据", "預設": "默认",
     "介面": "界面", "螢幕": "屏幕", "滑鼠": "鼠标", "鍵盤": "键盘",
-    "攝影機": "摄像机", "麥克風": "麦克风", "印表機": "打印机",
-    "網頁": "网页", "伺服器": "服务器", "資料庫": "数据库",
-    "解析度": "分辨率", "演算法": "算法", "物件": "对象", "陣列": "数组",
-    "迴圈": "循环", "函式": "函数", "變數": "变量", "參數": "参数",
+    "麥克風": "麦克风", "印表機": "打印机", "網頁": "网页",
+    "伺服器": "服务器", "資料庫": "数据库", "解析度": "分辨率",
+    "演算法": "算法", "物件導向": "面向对象", "物件": "对象",
+    "陣列": "数组", "迴圈": "循环",
+    "函式": "函数", "變數": "变量", "參數": "参数", "訊號": "信号",
+    "頻道": "频道", "影片": "视频", "錄影": "录像", "照相機": "照相机",
+    "計程車": "出租车", "公車": "公交车", "捷運": "地铁", "腳踏車": "自行车",
+    "郵遞區號": "邮政编码", "身分證": "身份证", "健保": "医保",
+    "記憶體": "内存", "隨身碟": "U盘", "行動電話": "手机",
+    "簡訊": "短信", "使用者": "用户", "帳號": "账号", "網址": "网址",
 }
-for k, v in _TERM_FIX.items():
-    multi[k] = v
 
-# 检查关键歧义字的处理
-for ch in "著乾幹麼個們這來時會後點樣種還對開關問聽寫讀國學書畫圖長門馬鳥魚車語說": 
-    if ch in single:
-        print(f"  {ch} -> {single[ch]}")
-
-# 生成紧凑格式：两个等长字符串配对，比 dict 字面量省一半空间
-trad_chars = "".join(sorted(single.keys()))
-simp_chars = "".join(single[k] for k in sorted(single.keys()))
-
-assert len(trad_chars) == len(simp_chars)
-
-lines = [
-    '"""繁体 → 简体 字符映射表（自动生成，请勿手改）。',
-    "",
-    "数据来源：zhconv 1.4.3 的 zhcdict.json（繁→简 zh2Hans 表），",
-    "后者来自 MediaWiki 的转换表。",
-    "",
-    "  zhconv: MIT License, Copyright (c) 2014-2017 Dingyuan Wang",
-    "  MediaWiki 转换表: GNU GPL v2 or later",
-    "",
-    "本项目以 AGPL-3.0 发布，与上述许可兼容。",
-    "",
-    "为什么内置而不依赖 zhconv：zhconv 在清华等国内镜像上没有（实测安装失败），",
-    "国内用户默认走镜像，装不上会让繁简转换整个失效。这里只内置繁→简单向数据。",
-    "",
-    "生成脚本：tools/gen_zh_table.py（改动前请先看该脚本的说明）。",
-    '"""',
-    "",
-    "# 两个等长字符串：同一位置的繁体字对应简体字。",
-    "# 用字符串而不是 dict 字面量，省一半体积，加载也快。",
-    "_TRAD = (",
+# 繁体里「著」既是「著」（著作）也是「着」（助词）。zh2Hans 统一转「著」，
+# 但访谈稿里「接著說」必须变「接着说」。这些是动词后缀语境，逐个列举。
+_ZHE_WORDS = [
+    "接著", "看著", "想著", "說著", "做著", "站著", "坐著", "等著",
+    "拿著", "笑著", "走著", "跑著", "寫著", "讀著", "聽著", "望著",
+    "睡著", "活著", "忙著", "跟著", "圍著", "記著", "愛著", "唱著",
+    "唸著", "用著", "帶著", "穿著", "開著", "關著", "躺著", "趴著",
 ]
-# 每行 60 字，便于阅读和 diff
-CHUNK = 60
-for i in range(0, len(trad_chars), CHUNK):
-    lines.append(f'    "{trad_chars[i:i+CHUNK]}"')
-lines.append(")")
-lines.append("")
-lines.append("_SIMP = (")
-for i in range(0, len(simp_chars), CHUNK):
-    lines.append(f'    "{simp_chars[i:i+CHUNK]}"')
-lines.append(")")
 
-lines.extend([
-    "",
-    "# 词组表：处理单字无法区分的常见词（如「著名」的「著」不该转成「着」）。",
-    "# 只放 ASR 场景真的会遇到的，不追求完整——完整的在 zh2Hans 里，但那要 532KB。",
-    "_WORDS = {",
-])
 
-# 挑选常用词组（2-3 字，且在访谈里可能出现的）
-COMMON_WORDS = [
-    "這個", "那個", "哪個", "什麼", "怎麼", "這樣", "那樣", "這裡", "那裡",
-    "哪裡", "這些", "那些", "為什麼", "你們", "我們", "他們", "她們",
-    "研究", "訪談", "問題", "時間", "工作", "學校", "學生", "老師", "家長",
-    "孩子", "朋友", "關係", "經驗", "感覺", "認為", "覺得", "知道", "了解",
-    "發現", "記得", "忘記", "後來", "然後", "因為", "所以", "雖然", "但是",
-    "如果", "還是", "或者", "東西", "事情", "地方", "時候", "現在", "以前",
-]
-# 关键修复：原来写 multi[k]，但 COMMON_WORDS 里很多词在 zh2CN 里本来就没有
-# （它们已经是简体，或不在表里），导致 _WORDS 生成为空。
-# 正确做法：不管在不在表里，都显式写进 _WORDS——因为这些词在繁体输入里
-# 出现时本来就要转成对应的简体写法。
-_FIXED_WORDS = {
-    "這個": "这个", "那個": "那个", "哪個": "哪个", "什麼": "什么",
-    "怎麼": "怎么", "這樣": "这样", "那樣": "那样", "這裡": "这里",
-    "那裡": "那里", "哪裡": "哪里", "這些": "这些", "那些": "那些",
-    "為什麼": "为什么", "你們": "你们", "我們": "我们", "他們": "他们",
-    "她們": "她们", "東西": "东西", "事情": "事情", "地方": "地方",
-    "時候": "时候", "現在": "现在", "以前": "以前",
-}
-picked = dict(_FIXED_WORDS)
-# 表里有的也收进来（覆盖更多情形）
-for k in COMMON_WORDS:
-    if k in multi and k not in picked:
-        picked[k] = multi[k]
-# 多字词组（zh2CN 里长度 ≥2 的）也全部收进来，它们才是真正的用词转换
-for k, v in multi.items():
-    if len(k) >= 2 and k not in picked:
-        picked[k] = v
-print(f"最终词组映射: {len(picked)} 项")
-for k in sorted(picked):
-    lines.append(f'    "{k}": "{picked[k]}",')
-lines.append("}")
+def load_dict() -> dict:
+    return json.loads(SRC.read_text(encoding="utf-8"))
 
-lines.extend([
-    "",
-    "",
-    "def _build_map() -> dict[str, str]:",
-    '    """把两个等长字符串展开成 dict（启动时一次）。"""',
-    "    return dict(zip(_TRAD, _SIMP))",
-    "",
-    "",
-    "_MAP = _build_map()",
-    "",
-    "",
-    "def to_simplified(text: str) -> str:",
-    '    """繁体转简体。已经是简体时原样返回。',
-    "",
-    "    先按词组替换（长词优先），再逐字替换。逐字替换只处理表里有的字，",
-    "    标点、英文、数字原样保留。",
-    '    """',
-    "    if not text:",
-    "        return text",
-    "    out = text",
-    "    # 词组优先：避免「著名」被单字规则改成「着名」",
-    "    for trad in sorted(_WORDS, key=len, reverse=True):",
-    "        if trad in out:",
-    "            out = out.replace(trad, _WORDS[trad])",
-    "    return ''.join(_MAP.get(ch, ch) for ch in out)",
-    "",
-    "",
-    "def has_traditional(text: str) -> bool:",
-    '    """文本里是否含繁体字（用于决定要不要转，避免无谓遍历）。"""',
-    "    if not text:",
-    "        return False",
-    "    return any(ch in _MAP for ch in text)",
-    "",
-])
 
-OUT.write_text("\n".join(lines), encoding="utf-8")
-size = OUT.stat().st_size
-print(f"\n生成 {OUT}  {size:,} 字节")
+def build_s2t(d: dict) -> dict[str, str]:
+    """简 → 繁。合并三张表，排除恒等映射。"""
+    out: dict[str, str] = {}
+    for key in S2T_TABLES:
+        for k, v in d[key].items():
+            if k == v:
+                continue
+            if k not in out:
+                out[k] = v
+    return out
+
+
+def build_t2s(d: dict) -> dict[str, str]:
+    """繁 → 简。合并字形表与用词表，再补台港澳特有用词。"""
+    out: dict[str, str] = {}
+    for key in T2S_TABLES:
+        for k, v in d[key].items():
+            if k == v:
+                continue
+            if k not in out:
+                out[k] = v
+    # 「著」作助词的语境：先覆盖，再让 _TERM_FIX 和词组表兜底
+    for w in _ZHE_WORDS:
+        if w.startswith("著"):
+            out[w] = "着" + w[1:]
+    for k, v in _TERM_FIX.items():
+        out[k] = v
+    return out
+
+
+def _emit_map(name: str, mapping: dict[str, str]) -> list[str]:
+    """把映射写成紧凑的 Python 字面量：单字与词组分开，便于最长匹配。"""
+    single = {k: v for k, v in mapping.items() if len(k) == 1}
+    multi = {k: v for k, v in mapping.items() if len(k) >= 2}
+    lines = [f"{name}_SINGLE = {{"]
+    items = sorted(single.items())
+    for i in range(0, len(items), 6):
+        chunk = items[i:i + 6]
+        lines.append("    " + " ".join(f'"{k}": "{v}",' for k, v in chunk))
+    lines.append("}")
+    lines.append("")
+    lines.append(f"{name}_MULTI = {{")
+    items = sorted(multi.items(), key=lambda kv: (-len(kv[0]), kv[0]))
+    for i in range(0, len(items), 4):
+        chunk = items[i:i + 4]
+        lines.append("    " + " ".join(f'"{k}": "{v}",' for k, v in chunk))
+    lines.append("}")
+    return lines
+
+
+def main() -> None:
+    d = load_dict()
+    s2t = build_s2t(d)
+    t2s = build_t2s(d)
+
+    # 最长匹配要求按长度降序预排，这里在生成时就排好，
+    # 运行时不必再 sort（长稿几万句，排序开销能省就省）。
+    max_multi = max((len(k) for k in list(s2t) + list(t2s) if len(k) >= 2), default=4)
+
+    header = f'''"""繁简双向转换表（自动生成，请勿手改；改请改 tools/gen_zh_table.py）。
+
+数据来源：zhconv 1.4.3 的 zhcdict.json（源自 MediaWiki 转换表）
+  zhconv: MIT License, Copyright (c) 2014-2017 Dingyuan Wang
+  MediaWiki 转换表: GNU GPL v2 or later
+本项目以 AGPL-3.0 发布，与上述许可兼容。
+
+为什么内置而不依赖 zhconv：zhconv 在清华等国内镜像上装不上（实测
+`No matching distribution`），国内用户默认走镜像，装不上会让繁简转换整个失效。
+
+三个必须记住的点：
+1. 双向都要。只做繁→简的话，用户选「繁体」等于什么都没做。
+2. 简→繁必须**词组优先**。「发→發」是单字映射，但「头发」是「頭髮」，
+   只做逐字替换会得到「頭發」。所以查表时先试最长的词组，再退回单字。
+3. 跳过恒等映射（k == v），否则简体文本会被 has_traditional 误判成繁体。
+"""
+
+from __future__ import annotations
+
+# 最长词组的字数：运行时先按这个长度窗口切，再逐级缩短。
+MAX_WORD_LEN = {max_multi}
+'''
+    body: list[str] = [header, ""]
+    body += _emit_map("_S2T", s2t)
+    body.append("")
+    body += _emit_map("_T2S", t2s)
+    body.append("")
+
+    body.append('''
+def _convert(text: str, single: dict[str, str], multi: dict[str, str]) -> str:
+    """按最长匹配转换：先试长词组，再退回单字。
+
+    逐字替换会把「头发」变成「頭發」——这是最容易犯的错。
+    先看以当前位置开头的 4/3/2 字是不是已知词组，是就整体替换；
+    否则查单字表，再不行原样保留。
+    """
+    if not text:
+        return text
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        matched = False
+        # 从最长词组长度往下试
+        for size in range(min(MAX_WORD_LEN, n - i), 1, -1):
+            word = text[i:i + size]
+            if word in multi:
+                out.append(multi[word])
+                i += size
+                matched = True
+                break
+        if matched:
+            continue
+        ch = text[i]
+        out.append(single.get(ch, ch))
+        i += 1
+    return "".join(out)
+
+
+def to_simplified(text: str) -> str:
+    """繁体 → 简体（中国大陆用字）。已经是简体的文本原样返回。"""
+    return _convert(text, _T2S_SINGLE, _T2S_MULTI)
+
+
+def to_traditional(text: str) -> str:
+    """简体 → 繁体。港澳台用字。
+
+    注意：这是**字形转换**，不是翻译。不会把中文变英文，
+    也不会改动用词习惯之外的内容。
+    """
+    return _convert(text, _S2T_SINGLE, _S2T_MULTI)
+
+
+def has_traditional(text: str) -> bool:
+    """文本里是否含繁体字。
+
+    用于「整篇都是简体就跳过转换」的快路径。判定必须只看单字表：
+    词组表里有「发现」这种简体词组，拿它判断会把简体文本误判成繁体。
+    """
+    if not text:
+        return False
+    return any(ch in _T2S_SINGLE for ch in text)
+
+
+def has_simplified_only(text: str) -> bool:
+    """文本里是否含只在简体中出现的字（用于判断是否已经是简体）。"""
+    if not text:
+        return False
+    return any(ch in _S2T_SINGLE for ch in text)
+''')
+
+    OUT.write_text("\n".join(body), encoding="utf-8")
+    print(f"已写入 {OUT}")
+    print(f"  简→繁：单字 {sum(1 for k in s2t if len(k)==1)}，词组 {sum(1 for k in s2t if len(k)>=2)}")
+    print(f"  繁→简：单字 {sum(1 for k in t2s if len(k)==1)}，词组 {sum(1 for k in t2s if len(k)>=2)}")
+    print(f"  最长词组 {max_multi} 字")
+
+
+if __name__ == "__main__":
+    main()

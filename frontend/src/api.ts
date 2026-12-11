@@ -457,12 +457,13 @@ export type SpeakerAction =
   | { action: 'rename'; from: string; to: string }
   | { action: 'merge'; from: string; into: string }
   | { action: 'assign'; sentence_ids: string[]; speaker: string }
+  | { action: 'delete'; name: string }
 
 export async function updateSpeakers(
   projectId: string,
   recordingId: string,
   payload: SpeakerAction,
-): Promise<{ sentences: Sentence[]; speakers: string[]; current: string }> {
+): Promise<{ sentences: Sentence[]; speakers: string[]; current: string; still_used?: number }> {
   return json(
     await fetch(`${BACKEND}/api/projects/${projectId}/recordings/${recordingId}/speakers`, {
       method: 'PATCH',

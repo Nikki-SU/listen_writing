@@ -293,10 +293,14 @@ def get_settings() -> dict:
     """读取设置；首次调用时生成设备码并落盘，保证同一台设备始终是同一个身份。"""
     settings = _read_json(SETTINGS_PATH)
     if settings is None:
-        settings = {
-            "identity": {"nick": DEFAULT_SETTINGS["identity"]["nick"], "device_code": _new_id()},
-            "asr_model": DEFAULT_SETTINGS["asr_model"],
-            "llm_model": DEFAULT_SETTINGS["llm_model"],
+        # 全新安装：这里必须把 DEFAULT_SETTINGS 的每个键都写进去。
+        # 之前手写字典漏了 zh_style，导致新用户拿到 None（前端只能自己兜底），
+        # 而老用户走下面的 setdefault 分支反而是对的——两条路径行为不一致。
+        # 现在改成从 DEFAULT_SETTINGS 展开，加新字段不会再漏。
+        settings = {**DEFAULT_SETTINGS}
+        settings["identity"] = {
+            "nick": DEFAULT_SETTINGS["identity"]["nick"],
+            "device_code": _new_id(),
         }
         _write_json(SETTINGS_PATH, settings)
         return settings

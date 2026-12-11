@@ -1780,6 +1780,28 @@ function TranscriptPanel({
     }
   }
 
+  /**
+   * 从名单里删掉一个发言人。
+   *
+   * 只删名单，不动已经标了这个人的句子——用户删名字通常是因为建错了，
+   * 不是想把已经分好的句子打回未标注。句子上的标注留着，还能再指派。
+   * 如果句子还在用这个名字，提示一下数量，让用户知道发生了什么。
+   */
+  async function deleteSpeaker(name: string) {
+    const used = localSentences.filter((s) => s.speaker === name).length
+    const tip = used > 0
+      ? `从名单删除「${name}」？\n\n还有 ${used} 句标着这个名字，它们会保留标注不动，你可以之后再把它们指派给别人。`
+      : `从名单删除「${name}」？`
+    if (!window.confirm(tip)) return
+    try {
+      const res = await api.updateSpeakers(projectId, recordingId, { action: 'delete', name })
+      if (res.speakers) setRoster(res.speakers)
+      onError('')
+    } catch (e) {
+      onError(`删除发言人失败：${String(e)}`)
+    }
+  }
+
   async function detectSpeakersNow() {
     if (detectingSpeakers) return
     const hasLabels = speakers.some((sp) => localSentences.some((s) => s.speaker === sp))
@@ -2193,6 +2215,7 @@ function TranscriptPanel({
             onRename={(from, to) => { void renameSpeaker(from, to) }}
             onMerge={(from, into) => { void mergeSpeaker(from, into) }}
             onCreate={(name) => { void addSpeaker(name) }}
+            onDelete={(name) => { void deleteSpeaker(name) }}
             onDetect={() => { void detectSpeakersNow() }}
             detecting={detectingSpeakers}
             detectDisabled={localSentences.length < 3}

@@ -599,9 +599,12 @@ _RESEGMENT_SYSTEM = (
     "你是中文访谈转写稿的断句编辑。输入是按说话停顿切开的碎片，一个碎片往往只是半句话。"
     "任务：把属于同一句话的连续碎片合并成完整句子；最终每一条都必须能独立成句，"
     "以句号/问号/感叹号结尾，绝不能把逗号留在句末。"
-    "判断边界看语义与标点：碎片已带句末标点、语义明显完整、或说话人/停顿明显切换时才另起一句；"
+    "判断边界只看语义是否说完：碎片已带句末标点、语义明显完整、或说话人/停顿明显切换时才另起一句；"
     "否则继续往下合并，不要保留「一个碎片就是一句」的原始切分。"
-    "每条 10–60 字为宜，超过约 80 字必须断开；不要跨发言人合并。"
+    # 刻意不给字数标准。访谈里一句话说三五十字是常态，说上百字也不稀奇
+    # （受访者讲一段经历就是一长句）。按字数断句会把一句完整的话从中间劈开，
+    # 那是比不合并更严重的错误——用户明确要求不要这种形式化标准。
+    "不要按字数判断：说话人一口气说很长是正常的，只要语义没说完就不要断。"
     "原文的语气词（嗯、呃、啊、那个）与重复一律保留，不改写、不删词、不增加原文没有的信息。"
     '只输出一个 JSON 数组，元素形如 {"ids": ["id1", "id2"], "text": "合并后的完整句子"}；'
     "从第一组到最后一组必须按输入顺序覆盖所有 id，每个 id 恰好出现一次，不能漏句、不能改顺序；"
@@ -682,27 +685,35 @@ def _merge_group(group: list[dict], text: str) -> dict:
     }
 
 
-# 规则兜底合并的上限：一眼能读顺的中文句子大致 20–50 字，超过就断开。
-_RULE_MAX_CHARS = 48
-_RULE_MAX_SPAN_MS = 12000
-_RULE_MAX_GAP_MS = 900
-_RULE_MAX_FRAGMENTS = 6
+# 规则兜底合并的判据。
+#
+# 这里**刻意不设字数上限**。原来的 _RULE_MAX_CHARS = 48 会在 48 字处硬性切断，
+# 于是「受访者讲了一段三分钟的完整经历」会被切成十几截——这是最糟糕的断句错误，
+# 比不合并严重得多。用户明确指出：「我不要这个 80 字必须断开，也不要说每条
+# 10 字到 60 字，这不是一个形式化的标准。他可能一下子说了很多，不是这样的。」
+#
+# 现在只保留「物理上确实是停顿」的信号：停顿时长、时间跨度、碎片数量。
+# 这些是录音里真实发生的事，不是编出来的形式标准。
+_RULE_MAX_SPAN_MS = 30000     # 一句跨 30 秒还没停：通常是真的换话题了
+_RULE_MAX_GAP_MS = 1200       # 停顿超过 1.2 秒：说话人确实停下来了
+_RULE_MAX_FRAGMENTS = 20      # 碎片数量兜底，防病态输入（正常一句话不会 20 片）
 
 
 def _rule_groups(items: list[dict]) -> list[list[dict]]:
-    """不依赖模型的合并：按句末标点、停顿长短与字数把碎片并成句子。
+    """不依赖模型的合并：按句末标点与真实停顿把碎片并成句子。
 
     ASR 因为换气把一句话切成三五片是常态。模型没给出任何合并时，
     界面不能左右完全一样（那看起来像功能坏了），所以留一条确定性的兜底规则。
+
+    判据全部来自录音里真实发生的事（停顿时长、时间跨度），**不含字数**。
+    一句话说很长是正常的，按字数切会把完整的话劈开。
     """
     groups: list[list[dict]] = []
     current: list[dict] = []
-    chars = 0
     for s in items:
         text = str(s.get("text") or "").strip()
         if not current:
             current = [s]
-            chars = len(text)
             continue
         prev = current[-1]
         gap = int(s.get("start_ms") or 0) - int(prev.get("end_ms") or 0)
@@ -712,17 +723,14 @@ def _rule_groups(items: list[dict]) -> list[list[dict]]:
             _STRONG_END.search(str(prev.get("text") or "").strip()) is not None
             or gap > _RULE_MAX_GAP_MS
             or span > _RULE_MAX_SPAN_MS
-            or chars + len(text) > _RULE_MAX_CHARS
             or len(current) >= _RULE_MAX_FRAGMENTS
             or speaker_changed
         )
         if close:
             groups.append(current)
             current = [s]
-            chars = len(text)
         else:
             current.append(s)
-            chars += len(text)
     if current:
         groups.append(current)
     return groups
@@ -1002,7 +1010,8 @@ _REVIEW_SYSTEM = (
     "②两句不相关的话被错误粘成一条，语义明显跳跃或发言人不同。"
     "不要改写文字，不要润色，不要动标点；只报告需要调整的边界。"
     "语气词（嗯、呃、啊、那个）是访谈数据，本身不构成断句错误。"
-    "正常访谈句子 10–60 字，超过 80 字基本可以判定粘连。"
+    # 不给字数标准：访谈里长句很正常，按字数判「粘连」会把完整的话判错。
+    "判断粘连只看语义是否跳跃、是否换了话题或发言人，不要看句子长短。"
     '只输出 JSON 数组：合并相邻两条用 {"merge":[i,j]}（j 必须是 i+1）；'
     '某条应拆开用 {"split":[i]}。没有问题就输出 []。'
     "不要输出解释，不要包代码块。 /no_think"

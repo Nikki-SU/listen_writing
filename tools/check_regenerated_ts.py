@@ -62,6 +62,7 @@ def main():
         "remove-shortcuts-windows.bat", "backend/transcriber.py", "backend/llm.py",
         "backend/kb_embed.py", "backend/preload.py", "backend/mineru.py",
         "backend/fetch.py", "backend/model_state.py", "backend/storage.py",
+        "backend/sentence_merge.py", "backend/zh_table.py",
     }
     assert set(changed) <= allowed_changed, f"unexpected changes: {set(changed) - allowed_changed}"
     print("PASS: regeneration differs only in the intended files")

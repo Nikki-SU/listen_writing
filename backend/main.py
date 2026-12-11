@@ -809,11 +809,19 @@ def _replace_transcript(
 
 
 def _apply_zh_style(sentences: list[dict]) -> list[dict]:
-    """按设置把转写结果统一成简体或保留原文（繁体）。
+    """按设置把转写结果统一成简体或繁体。
 
     ASR 有时会输出繁体（Whisper 尤其明显：它训练数据里繁体语料不少，
-    中文识别结果经常整段繁体）。中国大陆用户不需要繁体，但也不能强制
-    所有人——所以做成设置项，默认转简体。
+    中文识别结果经常整段繁体）。中国大陆用户默认简体；港澳台用户
+    或要引用繁体原文的人可以选繁体。
+
+    **两个方向都做转换，不是只做繁→简。**
+    选了「繁体」却原样返回，等于这个开关什么都没做——用户会以为坏了。
+    简体稿选繁体时，也要真的转成繁体。
+
+    明确不做的事：**不翻译成英文**。这是字形转换，不是翻译。
+    「今天天气很好」转繁体是「今天天氣很好」，不会变成任何英文。
+    要英文得走翻译模型，那是完全不同的问题。
 
     在「说话人聚类之后、落盘之前」调用：转换只改 text，不动时间轴与发言人，
     这样一句话的身份（id / 起止时间 / 说话人）都不受影响。
@@ -826,10 +834,21 @@ def _apply_zh_style(sentences: list[dict]) -> list[dict]:
         style = (storage.get_settings().get("zh_style") or "simplified").lower()
     except Exception:  # noqa: BLE001 - 设置读不到就按默认简体走
         style = "simplified"
+
     if style == "traditional":
-        return sentences
+        # 已经是繁体就跳过：整篇没有可转的简体字时，遍历是白花的
+        # （长录音几万句，这个快路径有意义）。
+        if not any(zh_table.has_simplified_only(s.get("text") or "") for s in sentences):
+            return sentences
+        return [
+            {**s, "text": zh_table.to_traditional(s.get("text") or "")}
+            if zh_table.has_simplified_only(s.get("text") or "")
+            else s
+            for s in sentences
+        ]
+
     if not any(zh_table.has_traditional(s.get("text") or "") for s in sentences):
-        # 整篇没有繁体字，直接返回，避免无谓遍历（长录音几万句时省时间）
+        # 整篇没有繁体字，直接返回，避免无谓遍历
         return sentences
     out = []
     for s in sentences:
@@ -1975,10 +1994,37 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if speaker and speaker not in roster:
                 roster.append(speaker)
-            label = speaker or "未标注"
+            label = speaker
             message = f"第 {'、'.join(str(s['index'] + 1) for s in sentences if s['id'] in id_set)} 句改标为「{label}」"
+        elif action == "delete":
+            # 删除发言人：只从花名册移除，不动已经标了这个人的句子。
+            #
+            # 为什么不连带清空句子：删除通常是「我建错了名字」「这个人其实不存在」，
+            # 用户想的是把名字从列表里拿掉，不是把已经分好的句子打回未标注。
+            # 句子上的标注保留着，用户还能看到、还能再指派给别人；
+            # 如果确实要合并到某人，用 merge 而不是 delete。
+            name = str(data.get("name") or "").strip()
+            if not name:
+                self._send_json({"error": "name 不能为空"}, status=400)
+                return
+            if name not in roster:
+                self._send_json({"error": "该发言人不存在"}, status=404)
+                return
+            roster = [x for x in roster if x != name]
+            used = sum(1 for s in sentences if s.get("speaker") == name)
+            storage.update_recording(project_id, recording_id, speakers=roster)
+            current = storage.ensure_current_version(project_id, recording_id) or {}
+            self._send_json({
+                "sentences": sentences,
+                "speakers": roster,
+                "version": None,
+                "current": current.get("current", ""),
+                # 告诉前端还有多少句标着这个名字，界面可以提示「还有 N 句标着它」
+                "still_used": used,
+            })
+            return
         else:
-            self._send_json({"error": "action must be create / rename / merge / assign"}, status=400)
+            self._send_json({"error": "action must be create / rename / merge / assign / delete"}, status=400)
             return
 
         if not changed:

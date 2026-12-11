@@ -279,8 +279,16 @@ export default function SettingsPanel({
               <div style={{ display: 'flex', gap: 8 }}>
                 {(
                   [
-                    { id: 'simplified', label: '简体中文', hint: '默认。适合中国大陆的阅读与引用习惯' },
-                    { id: 'traditional', label: '保留繁体', hint: '原样保留 ASR 输出，不转换用字' },
+                    {
+                      id: 'simplified',
+                      label: '简体中文',
+                      hint: '中国大陆用字，默认',
+                    },
+                    {
+                      id: 'traditional',
+                      label: '繁体中文',
+                      hint: '港澳台用字；简体稿会转成繁体',
+                    },
                   ] as const
                 ).map((opt) => {
                   const active = (payload.settings.zh_style ?? 'simplified') === opt.id
@@ -318,9 +326,13 @@ export default function SettingsPanel({
                 })}
               </div>
               <Hint>
-                语音识别有时会把中文输出成繁体（Whisper 尤其明显，它的训练语料里有大量繁体）。
-                选「简体中文」后，转写结果会自动转成简体，说话人、时间轴都不受影响。
-                只影响之后的转写，已完成的录音不会变。
+                双向转换：选简体时，繁体稿会转成简体；选繁体时，简体稿会转成繁体。
+                语音识别有时会把中文输出成繁体（Whisper 尤其明显，它训练语料里繁体很多），
+                所以这个开关不是可选项，是必需品。
+                <br />
+                只改字形与用词（「網路」→「网络」、「头发」→「頭髮」），
+                <strong>不翻译成英文</strong>——翻译是另一回事，不属于这里。
+                说话人、时间轴都不受影响；只影响之后的转写，已完成的录音不会变。
               </Hint>
             </Section>
 

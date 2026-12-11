@@ -16,8 +16,13 @@
 - 前一片已带句末标点（。！？…）→ 必须断开；
 - 停顿超过 `max_gap_ms` → 断开；
 - 一句跨度超过 `max_span_ms` → 断开；
-- 一句字数超过 `max_chars` → 断开；
-- 发言人变化 → 断开。
+- 发言人变化 → 断开；
+- 问句收尾（访谈的问答轮次边界）→ 断开。
+
+**刻意不设字数上限。** 原实现有 `max_chars`，到 40 字就硬性切断，
+于是受访者讲一段完整经历会被切成十几截。用户明确指出这不是形式化标准：
+「他可能一下子说了很多，不是这样的。」字数不是判断一句话说完没说完的依据，
+真实停顿才是。
 """
 
 from __future__ import annotations
@@ -34,11 +39,24 @@ _SENTENCE_END = "。！？!?…"
 # 实测 Qwen3-1.7B 会把「嗯，明白了。」也建议拆成两半，不加这条限制 AI 复查反而改坏稿子。
 SPLIT_MIN_CHARS = 24
 
-# 问句特征：以疑问词/语气词收尾的碎片，通常是一轮提问的结束，下一句该另起。
+# 问句特征：以疑问词收尾的碎片，通常是一轮提问的结束，下一句该另起。
 # 访谈是问答结构，把「访员提问」和「受访者回答」粘成一句是最刺眼的错误，
 # 而发言人聚类（diarize）要等整段转写结束才有结果，流式合并阶段拿不到，
 # 所以这里用句式特征做一次近似判断。
-_QUESTION_TAIL = re.compile(r"(吗|呢|吧|么|怎么样|如何|什么|谁|哪里|哪儿|多少|几|是不是|对不对)[？?]?$")
+#
+# 这个正则必须**窄**。原写法把「么」「吧」单列，结果「没有那么」结尾的「么」
+# 被当成疑问词，一句话被硬切成两半——实测 10 个碎片的普通陈述句被劈开。
+# 判断原则：只有当这些字是完整疑问词的一部分时才算，不能只看最后一个字。
+#   ✅ 什么 / 怎么 / 那么…吗 / 为什么 / 是不是 / 对不对
+#   ❌ 没有那么（陈述） / 我们就这么定了（陈述）
+_QUESTION_TAIL = re.compile(
+    r"(?:"
+    r"什么|怎么|怎么样|如何|为什么|为何"
+    r"|谁|哪里|哪儿|多少|几个|几天|多久|多大"
+    r"|是不是|对不对|好不好|行不行|有没有|能不能|可不可以"
+    r"|吗|呢"          # 「吗」「呢」本身就是疑问语气词，单字成立
+    r")[？?]?$"
+)
 # 应答/语气开头：这类碎片通常是新一轮发言的开始。
 _RESPONSE_HEAD = re.compile(r"^(嗯|呃|啊|哦|对|是的|好的|行|可以|那个|这个|其实|我觉得|我想)")
 
@@ -87,17 +105,14 @@ class RuleMerger:
 
     def __init__(
         self,
-        max_chars: int = 40,
-        max_span_ms: int = 10000,
-        max_gap_ms: int = 700,
-        max_fragments: int = 5,
+        max_span_ms: int = 30000,
+        max_gap_ms: int = 1200,
+        max_fragments: int = 20,
     ) -> None:
-        self.max_chars = max_chars
         self.max_span_ms = max_span_ms
         self.max_gap_ms = max_gap_ms
         self.max_fragments = max_fragments
         self._current: list[dict] = []
-        self._chars = 0
 
     # ---- 内部 ----
 
@@ -108,20 +123,20 @@ class RuleMerger:
         return int(cur.get("start_ms") or 0) - int(prev.get("end_ms") or 0)
 
     def _should_close(self, cur: dict) -> bool:
-        """当前累积组是否应该在 cur 之前断开（即 cur 另起一句）。"""
+        """当前累积组是否应该在 cur 之前断开（即 cur 另起一句）。
+
+        只看真实停顿与语义边界，不看字数。
+        """
         if not self._current:
             return False
         prev = self._current[-1]
         prev_text = str(prev.get("text") or "").strip()
-        cur_text = str(cur.get("text") or "").strip()
         if _STRONG_END.search(prev_text):
             return True
         if self._gap(prev, cur) > self.max_gap_ms:
             return True
         span_after = int(cur.get("end_ms") or 0) - int(self._current[0].get("start_ms") or 0)
         if span_after > self.max_span_ms:
-            return True
-        if self._chars + len(norm_text(cur_text)) > self.max_chars:
             return True
         if len(self._current) >= self.max_fragments:
             return True
@@ -139,7 +154,6 @@ class RuleMerger:
     def _emit(self) -> dict:
         group = self._current
         self._current = []
-        self._chars = 0
         text = join_texts([str(s.get("text") or "") for s in group])
         speaker = next((s.get("speaker") for s in group if s.get("speaker")), "")
         return {
@@ -161,7 +175,6 @@ class RuleMerger:
         if self._should_close(seg):
             out.append(self._emit())
         self._current.append(seg)
-        self._chars += len(norm_text(str(seg.get("text") or "")))
         # 单条碎片自身就带句末标点：立刻成句，不必等下一个。
         if _STRONG_END.search(str(seg.get("text") or "").strip()):
             out.append(self._emit())
@@ -181,17 +194,15 @@ class RuleMerger:
 
 def merge_static(
     sentences: list[dict],
-    max_chars: int = 40,
-    max_span_ms: int = 10000,
-    max_gap_ms: int = 700,
-    max_fragments: int = 5,
+    max_span_ms: int = 30000,
+    max_gap_ms: int = 1200,
+    max_fragments: int = 20,
 ) -> list[dict]:
     """对已有句子列表做一次性规则合并（重新转写 / 导入逐字稿时用）。
 
     与 `RuleMerger` 行为一致，只是不流式。
     """
     merger = RuleMerger(
-        max_chars=max_chars,
         max_span_ms=max_span_ms,
         max_gap_ms=max_gap_ms,
         max_fragments=max_fragments,
