@@ -2019,7 +2019,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         status = (recording.get("transcribe") or {}).get("status")
         # 边出边改：转写中就允许改已出现的句子，不必等整段跑完。
-        if status not in ("done", "transcribing"):
+        # stopped 同理——用户主动停下，句子还在，改句更不能被挡。
+        if status not in ("done", "transcribing", "stopped"):
             self._send_json({"error": "转写尚未开始，暂不能修改"}, status=409)
             return
 
