@@ -31,3 +31,7 @@ data/
 # pnpm 会生成这两个文件，但本项目用 npm ci + package-lock.json，不能提交
 frontend/pnpm-lock.yaml
 frontend/pnpm-workspace.yaml
+
+# pip 在 backend/ 里装依赖时会留下临时解包目录（启动器安装运行时用），
+# 不是项目文件，别提交。
+backend/pip-*/
