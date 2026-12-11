@@ -348,16 +348,46 @@ def sensevoice_state() -> ModelState:
     )
 
 
-def qwen_asr_state() -> ModelState:
-    from transcriber import QWEN_ASR_DIR
+def qwen_asr_state(size: str = "0.6b") -> ModelState:
+    """Qwen3-ASR 权重状态。
 
-    return _check_dir(
-        QWEN_ASR_DIR,
-        [
-            FileSpec("model.safetensors", 0),
-            FileSpec("config.json", 0),
-        ],
-    )
+    0.6B 是单个 model.safetensors；1.7B 分两片 + index.json。
+    分片情况必须逐个校验：只看目录存在会重演「显示已下载但用不了」的 bug。
+    """
+    import transcriber as tr
+
+    _, dest = tr._qwen_target(size)
+    single = dest / "model.safetensors"
+    if single.is_file() and single.stat().st_size > 0:
+        return _check_dir(dest, [FileSpec("model.safetensors", 0), FileSpec("config.json", 0)])
+
+    index = dest / "model.safetensors.index.json"
+    if not index.is_file():
+        # 目录不存在 → ABSENT；存在但没权重 → PARTIAL（可续传）
+        if not dest.exists():
+            return ModelState.ABSENT
+        has_any = any(dest.glob("*.safetensors*")) or any(dest.glob("*.json"))
+        return ModelState.PARTIAL if has_any else ModelState.ABSENT
+
+    # 分片模式：index 里列出的每个分片都必须在且非空
+    try:
+        import json as _json
+
+        meta = _json.loads(index.read_text(encoding="utf-8"))
+        shards = sorted(set((meta.get("weight_map") or {}).values()))
+    except Exception:  # noqa: BLE001 - index 坏了视为未下完
+        return ModelState.PARTIAL
+    if not shards:
+        return ModelState.PARTIAL
+    for shard in shards:
+        p = dest / shard
+        if not p.is_file():
+            return ModelState.PARTIAL
+        if p.stat().st_size <= 0:
+            return ModelState.CORRUPT
+    if not (dest / "config.json").is_file():
+        return ModelState.PARTIAL
+    return ModelState.READY
 
 
 def llm_state(key: str) -> ModelState:
@@ -414,6 +444,10 @@ def asr_state(key: str) -> ModelState:
         if offline is not ModelState.ABSENT:
             return offline
         return cached
+    # qwen3-asr 有多个档位（0.6B / 1.7B），要按 spec 里的 size 分发，
+    # 不能像 sensevoice 那样用无参函数。
+    if engine == "qwen3-asr":
+        return qwen_asr_state(str(spec.get("size") or "0.6b"))
     checker = ASR_ENGINE_STATE.get(str(engine))
     return checker() if checker else ModelState.ABSENT
 
@@ -471,7 +505,10 @@ def _targets(kind: str, key: str) -> list[Path]:
         elif engine == "sensevoice":
             targets.append(SENSEVOICE_DIR)
         elif engine == "qwen3-asr":
-            targets.append(QWEN_ASR_DIR)
+            import transcriber as tr
+
+            _, dest = tr._qwen_target(str(spec.get("size") or "0.6b"))
+            targets.append(dest)
     elif kind == "llm":
         import llm
 

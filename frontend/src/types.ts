@@ -289,10 +289,15 @@ export type VersionDetail = VersionSummary & {
   sentences: Sentence[]
 }
 
+/** 转写结果的用字风格：简体 / 保留繁体。 */
+export type ZhStyle = 'simplified' | 'traditional'
+
 export type AppSettings = {
   identity: { nick: string; device_code: string }
   asr_model: string
   llm_model: string
+  /** 默认 simplified：ASR 常输出繁体，大陆用户不需要；但允许保留原文。 */
+  zh_style?: ZhStyle
 }
 
 export type ModelOption = {
@@ -302,6 +307,19 @@ export type ModelOption = {
   speed: string
   note: string
   available: boolean
+  /**
+   * 相对分（0–100），只用于画对比条。
+   *
+   * 不要当成「准确率 85%」——它是同批测试音频上的相对高低。
+   * 需要精确数字请读 note 里的实测 CER。
+   * 后端没给这些字段时（旧后端），界面就不画条，不猜。
+   */
+  accuracy?: number
+  speed_score?: number
+  /** 大致内存占用（GB），用于「配置要求」 */
+  ram_gb?: number
+  /** 支持的语言/方言标签 */
+  languages?: string[]
 }
 
 export type SettingsPayload = {

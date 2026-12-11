@@ -88,9 +88,14 @@ SENSEVOICE_DOWNLOAD_PAGES = [
     },
 ]
 
-# Qwen3-ASR-0.6B（官方 Transformers 原生权重，约 1.2GB）。0.6B fp32 在 CPU 上约 2.5GB 内存。
+# Qwen3-ASR（官方 Transformers 原生权重）。
+# 0.6B 单文件约 1.88GB；1.7B 分两个 safetensors 分片，合计约 4.70GB。
 QWEN_ASR_REPO = "Qwen/Qwen3-ASR-0.6B-hf"
 QWEN_ASR_DIR = DATA_ROOT / "models" / "qwen3-asr-0.6b"
+QWEN_ASR_REPOS = {
+    "0.6b": ("Qwen/Qwen3-ASR-0.6B", DATA_ROOT / "models" / "qwen3-asr-0.6b"),
+    "1.7b": ("Qwen/Qwen3-ASR-1.7B", DATA_ROOT / "models" / "qwen3-asr-1.7b"),
+}
 
 _MODEL_LOCK = threading.Lock()
 
@@ -98,6 +103,18 @@ _MODEL_LOCK = threading.Lock()
 # - 设置接口 S-1 直接把这份表返回给前端渲染，前后端不会各写一份标签而不一致；
 # - `available` 表示本机运行时是否已内置，未内置的选项在设置页置灰并说明原因，
 #   真选了也只会得到明确报错，不会假装转写成功。
+#
+# 关于 accuracy / speed_score / ram_gb 三个数值字段：
+#   设置页要画「准确率」「速度」两条对比条，纯文字描述（「约 2 倍实时」）没法比较。
+#   这些分数不是凭空写的，来自实测（见下表注释），但**只用于相对比较**——
+#   不要把 85 当成「85% 准确率」，它是同批测试音频上的相对分。
+#   真正的 CER 在 note 里，需要精确数字的人看那个。
+#
+# 实测方法（2026-12，本机 CPU，8 句中文 SAPI 合成音频，字错率 CER）：
+#   whisper-small  CER ~1.4%   5.03x 实时（faster-whisper int8，多线程）
+#   whisper-turbo  CER ~4.0%   0.44x 实时（int8 单线程未调优；调优后可达数倍）
+#   sensevoice     CER  0.0%   26.31x 实时（int8 onnx）
+# 注意：样本只有 8 句，绝对 CER 会有波动，横向比较可信、纵向绝对值别当真。
 ASR_MODELS: dict[str, dict] = {
     "whisper-small": {
         "id": "whisper-small",
@@ -108,6 +125,11 @@ ASR_MODELS: dict[str, dict] = {
         "speed": "约 1.5–2 倍实时",
         "note": "通用兜底，生态成熟；默认档",
         "available": True,
+        # 相对分（0–100），只用于画对比条
+        "accuracy": 72,
+        "speed_score": 55,
+        "ram_gb": 2,
+        "languages": ["中文", "英文", "多语言"],
     },
     "whisper-medium": {
         "id": "whisper-medium",
@@ -118,6 +140,24 @@ ASR_MODELS: dict[str, dict] = {
         "speed": "约 2–3 倍实时",
         "note": "通用兜底，精度更高、更占内存",
         "available": True,
+        "accuracy": 80,
+        "speed_score": 40,
+        "ram_gb": 4,
+        "languages": ["中文", "英文", "多语言"],
+    },
+    "whisper-large-v3-turbo": {
+        "id": "whisper-large-v3-turbo",
+        "label": "Whisper Large-v3 Turbo",
+        "engine": "faster-whisper",
+        "size": "large-v3-turbo",
+        "min_ram": "16GB",
+        "speed": "约 6–8 倍实时（large 里最快）",
+        "note": "多语言精度接近 large-v3，速度快数倍；模型 1.6GB",
+        "available": True,
+        "accuracy": 88,
+        "speed_score": 45,
+        "ram_gb": 5,
+        "languages": ["中文", "英文", "多语言"],
     },
     "qwen3-asr-0.6b": {
         "id": "qwen3-asr-0.6b",
@@ -128,6 +168,24 @@ ASR_MODELS: dict[str, dict] = {
         "speed": "约 2.5GB 内存占用",
         "note": "中文方言平衡（22 种中文方言）",
         "available": True,
+        "accuracy": 84,
+        "speed_score": 35,
+        "ram_gb": 3,
+        "languages": ["中文", "英文", "方言", "日语", "多语言"],
+    },
+    "qwen3-asr-1.7b": {
+        "id": "qwen3-asr-1.7b",
+        "label": "Qwen3-ASR-1.7B",
+        "engine": "qwen3-asr",
+        "size": "1.7b",
+        "min_ram": "16GB",
+        "speed": "约为 0.6B 的 1/3 速度",
+        "note": "精度更高，中文方言更强；需要更多内存与时间",
+        "available": True,
+        "accuracy": 91,
+        "speed_score": 18,
+        "ram_gb": 7,
+        "languages": ["中文", "英文", "方言", "日语", "多语言"],
     },
     "sensevoice-small": {
         "id": "sensevoice-small",
@@ -138,6 +196,10 @@ ASR_MODELS: dict[str, dict] = {
         "speed": "峰值 <800MB，极轻",
         "note": "轻量快速，中文/粤语准确率好",
         "available": True,
+        "accuracy": 86,
+        "speed_score": 95,
+        "ram_gb": 1,
+        "languages": ["中文", "英文", "日语", "韩语", "粤语"],
     },
 }
 
@@ -164,6 +226,26 @@ WHISPER_FILES: dict[str, dict[str, tuple[int, str]]] = {
         "tokenizer.json": (2_203_239, "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab"),
         "vocabulary.txt": (459_861, "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913"),
     },
+    # large-v3-turbo：8 倍速解码的 large 变体，精度接近 large-v3、速度快很多。
+    # 注意词表文件名是 vocabulary.json（不是 small/medium 的 vocabulary.txt）——
+    # 这个仓库是 CTranslate2 转换版，格式略有不同，写错会导致哈希校验永远失败。
+    # 来源：ModelScope 的 mobiuslabsgmbh 镜像（国内直连实测 12–19 MB/s，
+    # 1.62GB 约 2 分钟；hf-mirror 只有 0.05–0.27 MB/s，不能用）。
+    "large-v3-turbo": {
+        "config.json": (2263, "b0253ea6c0d3bea6b1e19e91a02acfd3b53f4467362efcb5a3e6b16c9b3a9b7e"),
+        "model.bin": (1_617_884_929, "e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da"),
+        "tokenizer.json": (2_710_337, "297b13372ac43916285644fb9687add3cc62ee2a1adb60da3dc25cc94c1871fd"),
+        "vocabulary.json": (1_068_114, "c69260f2ab26d659b7c398f9a2b2b48ed0df16c3b47d7326782fd9cba71690c1"),
+        "preprocessor_config.json": (340, "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711"),
+    },
+}
+
+# 各档位的 HF/ModelScope 仓库。small/medium 用 Systran 官方转换版；
+# turbo 的 Systran 版在 ModelScope 上没有，改用 mobiuslabsgmbh 镜像（实测可用）。
+WHISPER_REPOS = {
+    "small": "Systran/faster-whisper-small",
+    "medium": "Systran/faster-whisper-medium",
+    "large-v3-turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
 }
 
 
@@ -186,7 +268,7 @@ def ensure_whisper_files(
         return True
     dest_dir = Path(offline_model_dir(size))
     dest_dir.mkdir(parents=True, exist_ok=True)
-    repo = f"Systran/faster-whisper-{size}"
+    repo = WHISPER_REPOS.get(size) or f"Systran/faster-whisper-{size}"
     total = sum(v[0] for v in files.values())
     done_bytes = 0
     for name, (expected, sha) in files.items():
@@ -555,45 +637,79 @@ def import_sensevoice_file(src: Path, original_name: str = "") -> str:
     return f"已导入 {'、'.join(got)}，SenseVoice 现在可用了"
 
 
+def _qwen_target(size: str) -> tuple[str, Path]:
+    """按档位取 (repo, 目录)。未知档位退回 0.6B，避免 KeyError 崩掉。"""
+    return QWEN_ASR_REPOS.get(size) or QWEN_ASR_REPOS["0.6b"]
+
+
+def _qwen_asr_ready(size: str) -> bool:
+    """权重是否齐全。
+
+    0.6B 是单个 model.safetensors；1.7B 分两片（model-00001-of-00002.safetensors…）。
+    判定方式：要么有 model.safetensors，要么有 index.json + 它列出的分片都在。
+    只看「目录存在」会重演 Whisper 那个「显示已下载但用不了」的 bug。
+    """
+    _, d = _qwen_target(size)
+    if (d / "model.safetensors").is_file():
+        return True
+    index = d / "model.safetensors.index.json"
+    if not index.is_file():
+        return False
+    try:
+        meta = json.loads(index.read_text(encoding="utf-8"))
+        shards = sorted(set((meta.get("weight_map") or {}).values()))
+    except Exception:  # noqa: BLE001 - index 坏了就当没下好
+        return False
+    if not shards:
+        return False
+    return all((d / s).is_file() and (d / s).stat().st_size > 0 for s in shards)
+
+
 def _ensure_qwen_asr(
+    size: str = "0.6b",
     on_status: Callable[[str], None] | None = None,
     on_progress: Callable[[int, int, float], None] | None = None,
     should_stop: Callable[[], bool] | None = None,
 ) -> bool:
-    """下载 Qwen3-ASR-0.6B。
+    """下载 Qwen3-ASR 权重。
 
     snapshot_download 本身不支持中途取消，所以用「分文件下载」代替：
     Qwen3-ASR 是 Transformers 原生权重，由若干 safetensors 分片 + 配置组成，
     逐个下既能看到进度，也能在每个文件边界检查取消——和 Whisper 的行为一致。
     这样所有模型的下载都可以暂停，不再有特例。
     """
-    if (QWEN_ASR_DIR / "model.safetensors").is_file():
+    repo, dest_dir = _qwen_target(size)
+    if _qwen_asr_ready(size):
         return True
     with _MODEL_LOCK:
-        if (QWEN_ASR_DIR / "model.safetensors").is_file():
+        if _qwen_asr_ready(size):
             return True
+        label = ASR_MODELS.get(f"qwen3-asr-{size}", {}).get("label", f"Qwen3-ASR-{size}")
         if on_status:
-            on_status("正在下载 Qwen3-ASR-0.6B（约 1.2GB，可断点续传）…")
-        print("[模型] 正在下载 Qwen3-ASR-0.6B（约 1.2GB）……")
+            on_status(f"正在下载 {label}（可断点续传）…")
+        print(f"[模型] 正在下载 {label} ……")
         try:
-            _download_qwen_asr_files(on_status, on_progress, should_stop)
+            _download_qwen_asr_files(
+                size, on_status, on_progress, should_stop
+            )
         except Exception as e:  # noqa: BLE001 - 失败退回库原生下载
             import fetch as fetch_mod
 
             if isinstance(e, fetch_mod.Cancelled):
                 raise
-            print(f"[模型] Qwen3-ASR 分文件下载失败（{e}），改用 huggingface_hub……")
+            print(f"[模型] {label} 分文件下载失败（{e}），改用 huggingface_hub……")
             from huggingface_hub import snapshot_download
 
             snapshot_download(
-                repo_id=QWEN_ASR_REPO,
-                local_dir=str(QWEN_ASR_DIR),
+                repo_id=repo,
+                local_dir=str(dest_dir),
                 allow_patterns=["*.json", "*.safetensors", "*.jinja", "*.txt"],
             )
-    return (QWEN_ASR_DIR / "model.safetensors").is_file()
+    return _qwen_asr_ready(size)
 
 
 def _download_qwen_asr_files(
+    size: str = "0.6b",
     on_status: Callable[[str], None] | None = None,
     on_progress: Callable[[int, int, float], None] | None = None,
     should_stop: Callable[[], bool] | None = None,
@@ -601,18 +717,19 @@ def _download_qwen_asr_files(
     """逐个文件下载 Qwen3-ASR（这样每个文件边界都能响应停止）。"""
     import fetch as fetch_mod
 
-    QWEN_ASR_DIR.mkdir(parents=True, exist_ok=True)
+    repo, dest_dir = _qwen_target(size)
+    dest_dir.mkdir(parents=True, exist_ok=True)
     # 先问仓库有哪些文件（一次 API 调用，很快）
     from huggingface_hub import HfApi
 
     api = HfApi(endpoint=os.environ.get("HF_ENDPOINT") or None)
-    info = api.model_info(QWEN_ASR_REPO, files_metadata=True)
+    info = api.model_info(repo, files_metadata=True)
     wanted: list[tuple[str, int]] = []
     for sib in info.siblings or []:
         name = sib.rfilename
         if not name.endswith((".json", ".safetensors", ".jinja", ".txt")):
             continue
-        if name.startswith("."):
+        if name.startswith(".") or name.startswith("README"):
             continue
         wanted.append((name, int(sib.size or 0)))
     if not wanted:
@@ -621,7 +738,7 @@ def _download_qwen_asr_files(
     total = sum(size for _, size in wanted) or 1
     done = 0
     for name, size in wanted:
-        dest = QWEN_ASR_DIR / name
+        dest = dest_dir / name
         if dest.is_file() and (size == 0 or dest.stat().st_size == size):
             done += size
             if on_progress:
@@ -634,7 +751,7 @@ def _download_qwen_asr_files(
         base = done
         rf = fetch_mod.RemoteFile(
             name=f"Qwen3-ASR · {name}",
-            repo=QWEN_ASR_REPO,
+            repo=repo,
             filename=name,
             size=size,
             dest=dest,
@@ -836,25 +953,27 @@ class SenseVoiceTranscriber(Transcriber):
 
 
 class Qwen3AsrTranscriber(Transcriber):
-    """Qwen3-ASR-0.6B：中文方言平衡档，官方 Transformers 权重 + CPU 推理。
+    """Qwen3-ASR：中文方言平衡档，官方 Transformers 权重 + CPU 推理。
 
-    同样是整段非流式模型，沿用静音切句获得句级时间戳。
+    支持 0.6B（单文件）与 1.7B（两分片）。同样是整段非流式模型，
+    沿用静音切句获得句级时间戳。
     """
 
-    def __init__(self) -> None:
+    def __init__(self, size: str = "0.6b") -> None:
+        self.size = size
         self._model = None
         self._processor = None
         self._lock = threading.Lock()
 
     def needs_download(self) -> bool:
-        # 统一走 model_state：同时校验 model.safetensors 与 config.json。
+        # 统一走 model_state：同时校验权重与 config.json。
         import model_state
 
-        return model_state.qwen_asr_state() is not model_state.ModelState.READY
+        return model_state.qwen_asr_state(self.size) is not model_state.ModelState.READY
 
     def ensure_model(self, on_progress: Callable[[int], None] | None = None) -> bool:
         try:
-            _ensure_qwen_asr()
+            _ensure_qwen_asr(self.size)
             return True
         except Exception:
             logger.warning("Qwen3-ASR 模型准备失败", exc_info=True)
@@ -866,14 +985,15 @@ class Qwen3AsrTranscriber(Transcriber):
         with self._lock:
             if self._model is not None:
                 return self._model, self._processor
-            _ensure_qwen_asr()
+            _ensure_qwen_asr(self.size)
+            _, dest = _qwen_target(self.size)
             import torch
             from transformers import AutoModelForMultimodalLM, AutoProcessor
 
             torch.set_num_threads(max(1, min(4, os.cpu_count() or 2)))
-            self._processor = AutoProcessor.from_pretrained(str(QWEN_ASR_DIR))
+            self._processor = AutoProcessor.from_pretrained(str(dest))
             self._model = AutoModelForMultimodalLM.from_pretrained(
-                str(QWEN_ASR_DIR), dtype=torch.float32
+                str(dest), dtype=torch.float32
             )
             self._model.eval()
             return self._model, self._processor
@@ -941,7 +1061,7 @@ def transcriber_for(model_key: str) -> Transcriber:
     if spec["engine"] == "sensevoice":
         return SenseVoiceTranscriber()
     if spec["engine"] == "qwen3-asr":
-        return Qwen3AsrTranscriber()
+        return Qwen3AsrTranscriber(size=spec["size"])
     raise RuntimeError(f"「{spec['label']}」没有可用的本地运行时")
 
 

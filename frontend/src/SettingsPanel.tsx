@@ -269,9 +269,59 @@ export default function SettingsPanel({
                   status={statusOf('asr', m.id)}
                   job={jobFor(models, 'asr', m.id)}
                   onDownload={() => void download('asr', m.id, statusOf('asr', m.id)?.state === 'corrupt')}
+                  onCancel={(id) => void cancel(id)}
                 />
               ))}
               <Hint>换档后，下一段录音会用新模型；当前录音的转写结果不受影响。未下载的档位可以先下载，下完再选。</Hint>
+            </Section>
+
+            <Section title="用字风格">
+              <div style={{ display: 'flex', gap: 8 }}>
+                {(
+                  [
+                    { id: 'simplified', label: '简体中文', hint: '默认。适合中国大陆的阅读与引用习惯' },
+                    { id: 'traditional', label: '保留繁体', hint: '原样保留 ASR 输出，不转换用字' },
+                  ] as const
+                ).map((opt) => {
+                  const active = (payload.settings.zh_style ?? 'simplified') === opt.id
+                  return (
+                    <button
+                      key={opt.id}
+                      onClick={() =>
+                        void patch(
+                          { zh_style: opt.id },
+                          { zh_style: opt.id },
+                        )
+                      }
+                      style={{
+                        flex: 1,
+                        textAlign: 'left',
+                        padding: '10px 12px',
+                        borderRadius: 8,
+                        border: `1px solid ${active ? '#1f6feb' : '#d8dde6'}`,
+                        background: active ? '#f0f6ff' : '#fff',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 4,
+                      }}
+                    >
+                      <span style={{ fontSize: 12, fontWeight: 600, color: active ? '#1f6feb' : '#374151' }}>
+                        {opt.label}
+                        {active && ' ✓'}
+                      </span>
+                      <span style={{ fontSize: 11, color: '#8a8f98', lineHeight: 1.5 }}>
+                        {opt.hint}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+              <Hint>
+                语音识别有时会把中文输出成繁体（Whisper 尤其明显，它的训练语料里有大量繁体）。
+                选「简体中文」后，转写结果会自动转成简体，说话人、时间轴都不受影响。
+                只影响之后的转写，已完成的录音不会变。
+              </Hint>
             </Section>
 
             <Section title="AI 模型（语义纠错 / 智能脱敏）">
@@ -477,6 +527,17 @@ function Hint({ children }: { children: ReactNode }) {
   return <p style={{ margin: 0, fontSize: 11, color: '#9aa0a6', lineHeight: 1.7 }}>{children}</p>
 }
 
+/**
+ * 一条模型卡片。
+ *
+ * 为什么要重写：原来是一行文字（标签 + 状态 + 下载按钮），用户看不出
+ * 「这个模型准不准、快不快、我的电脑跑不跑得动」——只能读文字描述，
+ * 而「约 1.5–2 倍实时」和「约 6–8 倍实时」放在一起根本没法比较。
+ *
+ * 现在改成卡片：左边是名字 + 语言标签 + 两条对比条（准确率 / 速度），
+ * 右边是状态与下载按钮。分数来自后端实测（见 transcriber.ASR_MODELS 注释），
+ * 只用于相对比较，不是绝对百分比。
+ */
 function ModelRow({
   option,
   checked,
@@ -504,12 +565,12 @@ function ModelRow({
   const partial = state === 'partial'
   const lastError = status?.last_error || job?.error || ''
   const manual = status?.manual
-  // 手动下载/导入只在「还没装好」时出现：装好了就不打扰用户。
   const showManual = Boolean(manual?.importable) && !ready && !running
   const [importing, setImporting] = useState(false)
   const [importMsg, setImportMsg] = useState('')
   const [importErr, setImportErr] = useState('')
   const fileRef = useRef<HTMLInputElement | null>(null)
+
   const stateLabel = running
     ? `下载中 ${job?.progress ?? 0}%`
     : failed
@@ -519,117 +580,90 @@ function ModelRow({
         : ready
           ? '已下载'
           : corrupt
-            ? '文件损坏，需重下'
+            ? '文件损坏'
             : partial
-              ? '未下完，可续传'
+              ? '未下完'
               : '未下载'
+  const stateTone = ready
+    ? { fg: '#1e7e34', bg: '#e9f7ee' }
+    : running || partial || stopped
+      ? { fg: '#8a5a00', bg: '#fff4e0' }
+      : failed || corrupt
+        ? { fg: '#b00020', bg: '#fdecea' }
+        : { fg: '#8a8f98', bg: '#f3f4f6' }
+
+  // 有分数才画条；旧后端没这些字段就不画，不编数字
+  const hasBars = typeof option.accuracy === 'number' && typeof option.speed_score === 'number'
+
   return (
     <div
       style={{
+        padding: '12px 14px',
+        borderRadius: 10,
+        border: `1px solid ${checked ? '#c7d9f5' : '#e8eaee'}`,
+        background: checked ? '#f7faff' : '#fff',
         display: 'flex',
-        gap: 10,
-        alignItems: 'flex-start',
-        padding: '10px 12px',
-        borderRadius: 8,
-        border: `1px solid ${checked ? '#1f6feb' : '#eceef1'}`,
-        background: checked ? '#f3f7ff' : '#fff',
+        gap: 12,
+        alignItems: 'stretch',
       }}
     >
-      <input
-        type="radio"
-        checked={checked}
-        readOnly
-        onClick={() => {
-          if (option.available) onSelect()
-        }}
-        style={{ marginTop: 3, cursor: option.available ? 'pointer' : 'not-allowed' }}
-      />
       <div style={{ flex: 1, minWidth: 0 }}>
+        {/* 第一行：名字 + 语言标签 */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <span style={{ fontSize: 13, fontWeight: 600 }}>{option.label}</span>
-          {checked && <span style={{ fontSize: 11, color: '#1f6feb' }}>使用中</span>}
-          <span
-            style={{
-              fontSize: 11,
-              color: ready
-                ? '#1e7e34'
-                : running
-                  ? '#8a5a00'
-                  : failed || corrupt
-                    ? '#b00020'
-                    : partial
-                      ? '#8a5a00'
-                      : '#8a8f98',
-              background: ready
-                ? '#e9f7ee'
-                : running || partial
-                  ? '#fff4e0'
-                  : failed || corrupt
-                    ? '#fdecea'
-                    : '#f3f4f6',
-              borderRadius: 4,
-              padding: '1px 6px',
-            }}
-          >
-          {stateLabel}
-          </span>
-          {!option.available && (
-            <span style={{ fontSize: 11, color: '#b36b00', background: '#fff4e0', borderRadius: 4, padding: '1px 6px' }}>
-              运行时未安装
+          <span style={{ fontSize: 14, fontWeight: 600, color: '#1f2430' }}>{option.label}</span>
+          {(option.languages ?? []).map((lang) => (
+            <span
+              key={lang}
+              style={{
+                fontSize: 10,
+                color: '#5b6472',
+                background: '#eef1f5',
+                borderRadius: 3,
+                padding: '1px 5px',
+                lineHeight: 1.6,
+              }}
+            >
+              {lang}
             </span>
-          )}
-          {running && onCancel && job && (
-            <button
-              onClick={() => onCancel(job.id)}
-              title="停止下载"
-              aria-label="停止下载"
-              style={{ ...ICON_BTN, marginLeft: 'auto', width: 24, height: 22, color: '#b00020' }}
-            >
-              <StopIcon size={11} />
-            </button>
-          )}
-          {!ready && !running && (
-            <button
-              onClick={onDownload}
-              title={
-                corrupt
-                  ? '文件损坏，重新下载'
-                  : failed
-                    ? '重试下载'
-                    : partial
-                      ? '继续下载（断点续传）'
-                      : stopped
-                        ? '继续下载（断点续传）'
-                        : '下载模型'
-              }
-              aria-label="下载模型"
-              style={{ ...ICON_BTN, marginLeft: 'auto', width: 24, height: 22 }}
-            >
-              {failed || corrupt ? <RefreshIcon size={12} /> : <DownloadIcon size={12} />}
-            </button>
-          )}
+          ))}
         </div>
-        <div style={{ fontSize: 12, color: '#6b7280', marginTop: 2 }}>
-          {option.note} · 最低 {option.min_ram} · {option.speed}
-        </div>
-        {lastError && !ready && !running && (
-          <div style={{ marginTop: 4, fontSize: 11, color: '#b00020' }}>
-            上次失败：{lastError}
+
+        {/* 第二行：两条对比条 */}
+        {hasBars && (
+          <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 5, maxWidth: 300 }}>
+            <Bar label="准确率" value={option.accuracy as number} tone="#1f6feb" />
+            <Bar label="速度" value={option.speed_score as number} tone="#1a7f5a" />
           </div>
         )}
+
+        {/* 第三行：配置要求 + 说明 */}
+        <div style={{ marginTop: 8, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+          <span style={{ fontSize: 11, color: '#8a8f98' }}>
+            配置要求：{option.ram_gb ? `约 ${option.ram_gb}GB 内存` : option.min_ram}
+          </span>
+          <span style={{ fontSize: 11, color: '#8a8f98' }}>{option.speed}</span>
+        </div>
+        {option.note && (
+          <div style={{ marginTop: 4, fontSize: 11, color: '#9aa0a6', lineHeight: 1.6 }}>
+            {option.note}
+          </div>
+        )}
+
+        {lastError && !ready && !running && (
+          <div style={{ marginTop: 6, fontSize: 11, color: '#b00020' }}>上次失败：{lastError}</div>
+        )}
+
         {showManual && manual && (
           <div
             style={{
               marginTop: 8,
               padding: '8px 10px',
               borderRadius: 6,
-              background: '#f7f8fa',
+              background: '#fafbfc',
               border: '1px solid #e6e8ec',
             }}
           >
-            <div style={{ fontSize: 11, color: '#6b7280', lineHeight: 1.6 }}>
-              {manual.hint}
-            </div>
+            <div style={{ fontSize: 11, color: '#6b7280', lineHeight: 1.7 }}>{manual.hint}</div>
             <div style={{ marginTop: 6, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
               {manual.pages.map((p) => (
                 <a
@@ -691,7 +725,6 @@ function ModelRow({
                   setImportMsg('')
                   setImportErr('')
                   try {
-                    // 逐个导入：两个文件（onnx + tokens）都要，缺一个后端会说明。
                     const msgs: string[] = []
                     for (const f of files) {
                       msgs.push(await api.importModelFile('asr', 'sensevoice-small', f))
@@ -706,36 +739,131 @@ function ModelRow({
                 }}
               />
             </div>
-            {importMsg && (
-              <div style={{ marginTop: 6, fontSize: 11, color: '#1e7e34' }}>{importMsg}</div>
-            )}
-            {importErr && (
-              <div style={{ marginTop: 6, fontSize: 11, color: '#b00020' }}>{importErr}</div>
-            )}
+            {importMsg && <div style={{ marginTop: 6, fontSize: 11, color: '#1e7e34' }}>{importMsg}</div>}
+            {importErr && <div style={{ marginTop: 6, fontSize: 11, color: '#b00020' }}>{importErr}</div>}
           </div>
         )}
-        {running && (
-          <>
-            <div style={{ marginTop: 6, height: 4, background: '#eef0f3', borderRadius: 2 }}>
-              <div
-                style={{
-                  width: `${Math.max(4, job?.progress ?? 4)}%`,
-                  height: 4,
-                  background: '#4285f4',
-                  borderRadius: 2,
-                  transition: 'width .3s',
-                }}
-              />
-            </div>
-            <div style={{ marginTop: 3, fontSize: 11, color: '#8a8f98' }}>{job?.message}</div>
-          </>
+      </div>
+
+      {/* 右侧：状态 + 操作 */}
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'flex-end',
+          gap: 6,
+          flexShrink: 0,
+          justifyContent: 'space-between',
+        }}
+      >
+        <span
+          style={{
+            fontSize: 11,
+            color: stateTone.fg,
+            background: stateTone.bg,
+            borderRadius: 4,
+            padding: '2px 7px',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {stateLabel}
+        </span>
+        {!option.available && (
+          <span style={{ fontSize: 10, color: '#b36b00', background: '#fff4e0', borderRadius: 4, padding: '2px 6px' }}>
+            运行时未装
+          </span>
         )}
-        {failed && (
-          <div style={{ marginTop: 3, fontSize: 11, color: '#b00020' }}>{job?.error || job?.message}</div>
+        {checked && (
+          <span style={{ fontSize: 11, color: '#1f6feb', fontWeight: 600, whiteSpace: 'nowrap' }}>
+            ✓ 使用中
+          </span>
         )}
-        {stopped && (
-          <div style={{ marginTop: 3, fontSize: 11, color: '#8a5a00' }}>{job?.message}</div>
-        )}
+        <div style={{ display: 'flex', gap: 6, marginTop: 'auto' }}>
+          {running && onCancel && job && (
+            <button
+              onClick={() => onCancel(job.id)}
+              title="停止下载"
+              aria-label="停止下载"
+              style={{ ...ICON_BTN, width: 28, height: 26, color: '#b00020', border: '1px solid #f0c8c8' }}
+            >
+              <StopIcon size={12} />
+            </button>
+          )}
+          {!ready && !running && (
+            <button
+              onClick={onDownload}
+              title={
+                corrupt
+                  ? '文件损坏，重新下载'
+                  : failed
+                    ? '重试下载'
+                    : partial || stopped
+                      ? '继续下载（断点续传）'
+                      : '下载模型'
+              }
+              style={{
+                fontSize: 11,
+                padding: '5px 12px',
+                borderRadius: 6,
+                border: '1px solid #1f6feb',
+                background: '#1f6feb',
+                color: '#fff',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 5,
+              }}
+            >
+              {failed || corrupt ? <RefreshIcon size={11} /> : <DownloadIcon size={11} />}
+              {failed || corrupt ? '重试' : partial || stopped ? '续传' : '下载'}
+            </button>
+          )}
+          {ready && !checked && option.available && (
+            <button
+              onClick={onSelect}
+              style={{
+                fontSize: 11,
+                padding: '5px 12px',
+                borderRadius: 6,
+                border: '1px solid #1f6feb',
+                background: '#fff',
+                color: '#1f6feb',
+                cursor: 'pointer',
+              }}
+            >
+              选用
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** 一条对比条：label + 底槽 + 填充。数值 0–100，只用于相对比较。 */
+function Bar({ label, value, tone }: { label: string; value: number; tone: string }) {
+  const pct = Math.max(0, Math.min(100, value))
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+      <span style={{ fontSize: 10, color: '#8a8f98', width: 36, flexShrink: 0 }}>{label}</span>
+      <div
+        style={{
+          flex: 1,
+          height: 5,
+          borderRadius: 3,
+          background: '#eef0f3',
+          overflow: 'hidden',
+        }}
+      >
+        <div
+          style={{
+            width: `${pct}%`,
+            height: '100%',
+            borderRadius: 3,
+            background: tone,
+            opacity: 0.85,
+          }}
+        />
       </div>
     </div>
   )

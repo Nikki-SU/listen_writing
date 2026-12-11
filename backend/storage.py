@@ -26,6 +26,10 @@ DEFAULT_SETTINGS = {
     "identity": {"nick": "研究者", "device_code": ""},
     "asr_model": "whisper-small",
     "llm_model": "qwen3-4b",
+    # 转写结果的用字风格：simplified（简体，默认）| traditional（保留繁体）。
+    # ASR 有时输出繁体（Whisper 训练语料里繁体不少），中国大陆用户不需要；
+    # 但也不能强制所有人，所以做成开关。转换只改文字，不动时间轴与发言人。
+    "zh_style": "simplified",
 }
 
 
@@ -304,6 +308,8 @@ def get_settings() -> dict:
         _write_json(SETTINGS_PATH, settings)
     settings.setdefault("asr_model", DEFAULT_SETTINGS["asr_model"])
     settings.setdefault("llm_model", DEFAULT_SETTINGS["llm_model"])
+    # 老用户的 settings.json 里没有这个字段：补默认简体，不覆盖已设置的值。
+    settings.setdefault("zh_style", DEFAULT_SETTINGS["zh_style"])
     return settings
 
 
@@ -315,7 +321,7 @@ def update_settings(fields: dict) -> dict:
             settings["identity"]["nick"] = str(identity["nick"]).strip()
         if "device_code" in identity and str(identity["device_code"]).strip():
             settings["identity"]["device_code"] = str(identity["device_code"]).strip()
-    for key in ("asr_model", "llm_model"):
+    for key in ("asr_model", "llm_model", "zh_style"):
         if fields.get(key):
             settings[key] = str(fields[key])
     _write_json(SETTINGS_PATH, settings)

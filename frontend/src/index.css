@@ -144,13 +144,19 @@ body {
   padding: 8px 10px; border-bottom: 1px solid #eef0f2; font-size: 12px; font-weight: 600; color: #3b4250;
 }
 .speaker-panel-body { padding: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
-.speaker-panel-empty { font-size: 12px; color: '#9aa0a6'; width: 100%; }
+/* 注意：CSS 里颜色不能带引号（原来写成 '#9aa0a6' 是非法值，浏览器会整条丢弃，
+ * 所以这两处文字其实一直没上色）。 */
+.speaker-panel-empty { font-size: 12px; color: #9aa0a6; width: 100%; }
+.speaker-panel-section {
+  width: 100%; font-size: 11px; font-weight: 600; color: #6b7280;
+  padding-bottom: 4px; border-bottom: 1px solid #f0f2f5;
+}
 .speaker-chip {
   font-size: 12px; padding: 3px 10px; border-radius: 12px; border: 1px solid #d7dce3; cursor: pointer;
 }
 .speaker-edit-row { display: inline-flex; gap: 4px; align-items: center; flex-wrap: wrap; width: 100%; }
 .speaker-panel-actions { display: flex; gap: 6px; width: 100%; margin-top: 4px; padding-top: 8px; border-top: 1px dashed #eceff2; }
-.speaker-panel-hint { width: 100%; font-size: 11px; color: '#9aa0a6'; line-height: 1.5; margin-top: 6px; }
+.speaker-panel-hint { width: 100%; font-size: 11px; color: #9aa0a6; line-height: 1.5; margin-top: 6px; }
 
 /* 工作区统一五等列：所有页面共用同一套横轴，不允许再嵌套第二套比例。
  * 五个轨道等宽；面板只能占整数列。外部边距/间距固定，不改列宽。

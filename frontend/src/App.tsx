@@ -1728,10 +1728,15 @@ function TranscriptPanel({
   // 点句子里的发言人标签：单击换下一位；Shift+点击把「同标签的连续一段」一起换。
   // 循环顺序 = 花名册 + 未标注，听录音时单手就能逐句纠错。
   async function cycleSentenceSpeaker(s: Sentence, batch: boolean) {
+    // 只在真实发言人之间轮换，不再经过「未知（空）」。
+    // 用户明确要求：点击就是在 Speaker 1 → 2 → 3 → 1 之间转，
+    // 不要出现「点几下变回未标注」这种反直觉状态——录音里每句话
+    // 总得有人说过，未标注不是一个有意义的选项。
     const base = speakers.length ? speakers : ['Speaker 1']
-    const cycle = [...base, '']
     const current = s.speaker ?? ''
-    const next = cycle[(cycle.indexOf(current) + 1) % cycle.length]
+    // 当前是空（历史数据没标注）时，从第一个开始
+    const idx = base.indexOf(current)
+    const next = base[(idx < 0 ? 0 : idx + 1) % base.length]
     let ids = [s.id]
     if (batch) {
       const i = localSentences.findIndex((x) => x.id === s.id)

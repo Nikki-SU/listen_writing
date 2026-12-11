@@ -29,6 +29,7 @@ import leaf
 import llm
 import peers
 import storage
+import zh_table
 import kb
 import kb_docs
 import kb_search
@@ -479,6 +480,7 @@ def _run_model_job(job: dict) -> None:
                 )
             elif engine == "qwen3-asr":
                 ok = transcriber._ensure_qwen_asr(
+                    spec.get("size") or "0.6b",
                     on_status=status, on_progress=progress, should_stop=stop
                 )
             else:
@@ -681,6 +683,10 @@ def _run_transcribe(project_id: str, recording_id: str) -> None:
         except Exception as e:  # noqa: BLE001 - AI 复查失败不能影响已完成的转写
             print(f"[AI] 复查断句跳过：{e}")
 
+        # 繁简统一（设置项，默认简体）。放在最后一步：前面的说话人聚类、
+        # AI 复查都只看文字内容，不受繁简影响；这里改完直接落盘。
+        sentences = _apply_zh_style(sentences)
+
         storage.save_sentences(project_id, recording_id, sentences)
         storage.save_transcript_md(project_id, recording_id, _sentences_to_markdown(sentences))
         storage.save_version(project_id, recording_id, 0, 1, {
@@ -777,6 +783,8 @@ def _replace_transcript(
             return
 
         diarize.assign_speakers(audio_path, collected)
+        # 繁简统一（设置项，默认简体）——重新转写走同一套规则
+        collected = _apply_zh_style(collected)
         with _sentence_io_lock:
             storage.save_sentences(project_id, recording_id, collected)
             storage.save_transcript_md(project_id, recording_id, _sentences_to_markdown(collected))
@@ -798,6 +806,39 @@ def _replace_transcript(
     finally:
         with _transcribe_lock:
             _transcribing.discard(key)
+
+
+def _apply_zh_style(sentences: list[dict]) -> list[dict]:
+    """按设置把转写结果统一成简体或保留原文（繁体）。
+
+    ASR 有时会输出繁体（Whisper 尤其明显：它训练数据里繁体语料不少，
+    中文识别结果经常整段繁体）。中国大陆用户不需要繁体，但也不能强制
+    所有人——所以做成设置项，默认转简体。
+
+    在「说话人聚类之后、落盘之前」调用：转换只改 text，不动时间轴与发言人，
+    这样一句话的身份（id / 起止时间 / 说话人）都不受影响。
+
+    返回新的 list（不改入参），方便调用方替换。
+    """
+    if not sentences:
+        return sentences
+    try:
+        style = (storage.get_settings().get("zh_style") or "simplified").lower()
+    except Exception:  # noqa: BLE001 - 设置读不到就按默认简体走
+        style = "simplified"
+    if style == "traditional":
+        return sentences
+    if not any(zh_table.has_traditional(s.get("text") or "") for s in sentences):
+        # 整篇没有繁体字，直接返回，避免无谓遍历（长录音几万句时省时间）
+        return sentences
+    out = []
+    for s in sentences:
+        text = s.get("text") or ""
+        if text and zh_table.has_traditional(text):
+            out.append({**s, "text": zh_table.to_simplified(text)})
+        else:
+            out.append(s)
+    return out
 
 
 def _sentence_snapshot(s: dict) -> dict:
@@ -1521,6 +1562,13 @@ class Handler(BaseHTTPRequestHandler):
         llm_key = data.get("llm_model")
         if llm_key is not None and llm_key not in llm.LLM_MODELS:
             self._send_json({"error": f"未知的 AI 模型：{llm_key}"}, status=400)
+            return
+        zh_style = data.get("zh_style")
+        if zh_style is not None and zh_style not in ("simplified", "traditional"):
+            self._send_json(
+                {"error": "zh_style 只能是 simplified（简体）或 traditional（繁体）"},
+                status=400,
+            )
             return
         identity = data.get("identity")
         if isinstance(identity, dict) and "device_code" in identity:
