@@ -17,9 +17,9 @@ import { TranscriptAudio, TranscriptList } from './TranscriptBody'
 import { useSentencePlayer } from './useSentencePlayer'
 import SentenceLine from './SentenceLine'
 import PolishCompare from './PolishCompare'
-import ResegmentPanel from './ResegmentPanel'
 import SpeakerPanel from './SpeakerPanel'
-import MergePanel from './MergePanel'
+import MergeCompare from './MergeCompare'
+import type { MergeGroup } from './MergeCompare'
 import TranscriptImport from './TranscriptImport'
 import DropZone, { extOf, isAcceptableFile } from './DropZone'
 import { selectionRangeById, renderRedactedText } from './redaction'
@@ -1435,9 +1435,14 @@ function TranscriptPanel({
   }
   // 多句合并：点句子自行涂色分组（涂色且连续为一组），最后一次性合并所有组（ASR 常按逗号切碎）。
   const [mergeMode, setMergeMode] = useState(false)
+  // 用户手动合并出来的组：[[id, id], ...]。和涂色画笔并存——
+  // 画笔是旧交互（蓝/橙两组），手动合并是新交互（勾选连续句子）。
+  const [manualGroups, setManualGroups] = useState<string[][]>([])
+  /** 合并视图里勾选的句子 id（手动合并用） */
+  const [manualPick, setManualPick] = useState<Set<string>>(new Set())
+  /** AI 合并里被用户点 ✕ 排除的组（key = ids.join('|')）。默认全接受。 */
+  const [rejectedAuto, setRejectedAuto] = useState<Set<string>>(new Set())
   // 间隔上色合并：顶部选择画笔颜色（蓝 / 白 / 橙），点句子涂色；蓝、橙各代表一组，白色不参与合并，同色且连续才成组。
-  const [paintColors, setPaintColors] = useState<Record<string, 1 | 2>>({})
-  const [paintBrush, setPaintBrush] = useState<0 | 1 | 2>(1)
   const [merging, setMerging] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
   const [marks, setMarks] = useState<RedactionMark[]>(detail.redactions ?? [])
@@ -1728,21 +1733,6 @@ function TranscriptPanel({
     }
   }
 
-  async function applyResegment() {
-    if (!resegPreview || resegmenting || !resegDone) return
-    setResegmenting(true)
-    try {
-      const res = await api.resegmentRecording(projectId, recordingId, true, resegPreview.model)
-      setLocalSentences(res.sentences)
-      if (res.current) setVersion(res.current)
-      setResegPreview(null)
-      onError('')
-    } catch (e) {
-      onError(`应用整理结果失败：${String(e)}`)
-    } finally {
-      setResegmenting(false)
-    }
-  }
 
   // override：用户点铅笔手改后的文字。采纳时用手改版，而不是模型原建议。
   async function acceptSuggestion(item: PolishSuggestion, override?: string) {
@@ -1770,6 +1760,34 @@ function TranscriptPanel({
       setLocalSentences(snapshot)
       setSuggestions((list) => [...list, item].sort((a, b) => a.index - b.index))
       onError(`采纳失败：${String(e)}`)
+    }
+  }
+
+  /**
+   * 删除一整句（冗余碎片）。
+   *
+   * 只从逐字稿里去掉，音频保留——用户明确要求「删文字不删音频」，
+   * 这样判断错了还能从版本历史里找回来，也不会动原始录音。
+   */
+  async function deleteSentenceById(s: Sentence) {
+    if (localSentences.length <= 1) {
+      onError('至少保留一句，不能全删')
+      return
+    }
+    const snapshot = localSentences
+    setLocalSentences((list) => list.filter((x) => x.id !== s.id).map((x, i) => ({ ...x, index: i })))
+    decidedRef.current.add(s.id)
+    setSuggestions((list) => list.filter((x) => x.sentence_id !== s.id))
+    void api.dismissPolishSuggestion(projectId, recordingId, s.id).catch(() => undefined)
+    try {
+      const res = await api.deleteSentence(projectId, recordingId, s.id)
+      setLocalSentences(res.sentences)
+      setVersion(res.current || version)
+      onError('')
+    } catch (e) {
+      setLocalSentences(snapshot)
+      decidedRef.current.delete(s.id)
+      onError(`删除失败：${String(e)}`)
     }
   }
 
@@ -1913,53 +1931,116 @@ function TranscriptPanel({
     }
   }
 
-  function paintWithBrush(id: string) {
-    setPaintColors((marks) => {
-      const next = { ...marks }
-      if (paintBrush === 0) delete next[id]
-      else next[id] = paintBrush
-      return next
+
+  // ---------------------------------------------------------------- 合并对照
+  //
+  // 两种来源同时显示：
+  //   绿色 = AI 自动断句合并（resegPreview 里的 source_ids）
+  //   蓝色 = 用户勾选连续句子手动合并（manualGroups）
+  // 都渲染成 MergeGroup，交给 MergeCompare 做左右对齐。
+
+  const autoMergeGroups: MergeGroup[] = []
+  if (resegPreview) {
+    const byId = new Map(localSentences.map((s) => [s.id, s]))
+    resegPreview.sentences.forEach((item) => {
+      const ids = item.source_ids ?? []
+      if (ids.length < 2) return
+      // 只保留当前还存在的句子（预览可能过期）
+      const alive = ids.filter((id) => byId.has(id))
+      if (alive.length < 2) return
+      autoMergeGroups.push({
+        ids: alive,
+        text: item.text,
+        kind: 'auto',
+        reason: 'AI 判断这几句是一个完整语气单位',
+      })
     })
   }
 
-  const paintCount = Object.keys(paintColors).length
-
-  // 只有「同色且连续」的句子才构成一组；白色的句子原地保留，不参与合并。
-  const mergeGroups: string[][] = []
-  localSentences.forEach((s, i) => {
-    const color = paintColors[s.id]
-    if (!color) return
-    const prev = localSentences[i - 1]
-    if (prev && paintColors[prev.id] === color) mergeGroups[mergeGroups.length - 1].push(s.id)
-    else mergeGroups.push([s.id])
+  const manualMergeGroups: MergeGroup[] = []
+  manualGroups.forEach((ids) => {
+    const items = ids
+      .map((id) => localSentences.find((s) => s.id === id))
+      .filter((x): x is Sentence => Boolean(x))
+    if (items.length < 2) return
+    manualMergeGroups.push({
+      ids,
+      // 手动合并的正文：去掉句末标点后用逗号连起来，再补句号
+      text: items.map((x) => x.text.trim().replace(/[，。；：、,.!?;:…]+$/, '')).join('，') + '。',
+      kind: 'manual',
+      reason: '你自己勾选的',
+    })
   })
-  const mergeableGroups = mergeGroups.filter((g) => g.length > 1)
-  const mergeReducible = mergeableGroups.reduce((n, g) => n + g.length - 1, 0)
+
+  const allMergeGroups: MergeGroup[] = [...autoMergeGroups, ...manualMergeGroups]
 
   // 右侧改为对照/合并栏：同一时间只显示一种评审模式，避免三个面板抢位置。
-  const reviewMode: 'polish' | 'merge' | 'resegment' | null =
+  // 合并视图统一走 MergeCompare：AI 的 reseg 建议和手动合并都在里面。
+  const reviewMode: 'polish' | 'merge' | null =
     resegOpen && (resegmenting || resegPreview)
-      ? 'resegment'
+      ? 'merge'
       : polishOpen && (polishing || suggestions.length > 0)
         ? 'polish'
-        : mergeMode
+        : mergeMode || manualGroups.length > 0
           ? 'merge'
           : null
 
   // 纠错右侧按句 id 对齐：AI 建议必须落在它对应的那一句右边。
 
-  async function mergeAllGroups() {
-    if (paintCount === 0) return
-    const groups = mergeableGroups
+
+  /** 把勾选的连续句子变成一组手动合并。 */
+  function makeManualGroup(ids: string[]) {
+    if (ids.length < 2) return
+    setManualGroups((prev) => [...prev, ids])
+    setManualPick(new Set())
+  }
+
+  /** 接受一处合并：从「已排除」里拿掉。 */
+  function acceptMergeGroup(g: MergeGroup) {
+    if (g.kind !== 'auto') return
+    setRejectedAuto((prev) => {
+      const n = new Set(prev)
+      n.delete(g.ids.join('|'))
+      return n
+    })
+  }
+
+  /** 拒绝一处合并：加进「已排除」，提交时跳过。 */
+  function rejectMergeGroup(g: MergeGroup) {
+    if (g.kind !== 'auto') return
+    setRejectedAuto((prev) => new Set(prev).add(g.ids.join('|')))
+  }
+
+  /**
+   * 应用合并。
+   *
+   * 两种来源走同一个后端接口 POST /sentences/merge，因为对后端来说
+   * 「把这几句并成一句」是同一件事，没必要分两个端点。
+   * AI 的合并和手动的合并一起提交，一次写版本。
+   */
+  async function applyMerges() {
+    const groups: string[][] = []
+    // AI 的：默认全部提交，只有用户明确点 ✕ 的才排除。
+    // 用户要的是「批量通过」，不能逼人一组组点 ✓ 才肯干活。
+    autoMergeGroups.forEach((g) => {
+      if (rejectedAuto.has(g.ids.join('|'))) return
+      groups.push(g.ids)
+    })
+    // 手动的：用户自己勾的就是要合并的，全部提交
+    manualMergeGroups.forEach((g) => groups.push(g.ids))
     if (groups.length === 0 || merging) return
+
     setMerging(true)
     try {
       const res = await api.mergeSentences(projectId, recordingId, groups)
       setLocalSentences(res.sentences)
       setMarks(res.redactions ?? [])
       if (res.current) setVersion(res.current)
-      setPaintColors({})
-      setMergeMode(false)
+      setManualGroups([])
+      setManualPick(new Set())
+      setRejectedAuto(new Set())
+      setResegPreview(null)
+      setResegOpen(false)
       onError('')
     } catch (e) {
       onError(`合并失败：${String(e)}`)
@@ -1967,6 +2048,7 @@ function TranscriptPanel({
       setMerging(false)
     }
   }
+
 
   const speakers = [
     ...new Set([...roster, ...localSentences.map((s) => s.speaker).filter(Boolean)]),
@@ -2270,7 +2352,9 @@ function TranscriptPanel({
 
           {/* 全局工具：发言人管理、多句合并。都是图标，文字退到 hover。
               句内“点胶囊换下一位发言人”在正文行里，不在这里——那是句内交互。 */}
-          {!coding && transcribe.status === 'done' && localSentences.length > 0 && (
+          {!coding &&
+            (transcribe.status === 'done' || transcribe.status === 'stopped') &&
+            localSentences.length > 0 && (
             <>
               <span className="tool-sep" />
               <button
@@ -2285,7 +2369,6 @@ function TranscriptPanel({
                 className="text-tool"
                 onClick={() => {
                   setMergeMode((v) => !v)
-                  setPaintColors({})
                   setEditingId(null)
                 }}
                 title={mergeMode ? '退出合并' : '把被 ASR 切碎的连续句子合并成一句'}
@@ -2670,51 +2753,7 @@ function TranscriptPanel({
         )}
 
 
-        {mergeMode && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, padding: '6px 10px', background: 'var(--primary-soft)', border: '1px solid var(--primary-line)', borderRadius: 6, fontSize: 12, flexWrap: 'wrap' }}>
-            <span style={{ color: 'var(--text-secondary)', fontSize: 11 }}>画笔</span>
-            {([
-              { value: 1, label: '蓝', bg: 'var(--primary)', fg: 'var(--surface)' },
-              { value: 0, label: '白', bg: 'var(--surface)', fg: 'var(--text-secondary)' },
-              { value: 2, label: '橙', bg: 'var(--warning)', fg: 'var(--surface)' },
-            ] as const).map((o) => (
-              <button
-                key={o.label}
-                onClick={() => setPaintBrush(o.value)}
-                title={o.value === 0 ? '白色：不参与合并' : `${o.label}色：合并为一组`}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 4,
-                  fontSize: 11,
-                  padding: '2px 8px',
-                  borderRadius: 12,
-                  border: '1px solid var(--line-strong)',
-                  background: 'var(--surface)',
-                  color: 'var(--text)',
-                  cursor: 'pointer',
-                  boxShadow: paintBrush === o.value ? '0 0 0 2px var(--primary)' : 'none',
-                  fontWeight: paintBrush === o.value ? 600 : 400,
-                }}
-              >
-                <span style={{ width: 12, height: 12, borderRadius: 3, background: o.bg, border: o.value === 0 ? '1px solid var(--line)' : 'none', color: o.fg }} />
-                {o.label}
-              </button>
-            ))}
-            <span style={{ color: 'var(--primary)', fontWeight: 600, marginLeft: 6 }}>
-              {paintCount === 0 ? '尚未分组' : `${paintCount} 句已涂 · ${mergeableGroups.length} 组 · 可减少 ${mergeReducible} 句`}
-            </span>
-            <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>点句子涂当前画笔颜色；蓝、橙各成一组，白色不合并</span>
-            <button
-              onClick={() => setPaintColors({})}
-              disabled={paintCount === 0}
-              style={{ marginLeft: 'auto', fontSize: 12, padding: '3px 10px' }}
-            >
-              清除涂色
-            </button>
-          </div>
-        )}
-
+        
         <div style={{ display: 'flex', gap: 16, flex: 1, minHeight: 0 }}>
         {reviewMode === 'polish' ? (
 <PolishCompare
@@ -2730,7 +2769,28 @@ function TranscriptPanel({
             renderText={renderText}
             onClose={() => setPolishOpen(false)}
             onStop={() => { void stopPolish() }}
-          />        ) : (
+            onDelete={(s) => { void deleteSentenceById(s) }}
+          />
+        ) : reviewMode === 'merge' ? (
+          <MergeCompare
+            sentences={localSentences}
+            groups={allMergeGroups}
+            order={speakerOrder}
+            busy={merging}
+            stage={resegStage}
+            onSeek={seek}
+            onSpeakerClick={(s, batch) => { void cycleSentenceSpeaker(s, batch) }}
+            onAccept={acceptMergeGroup}
+            onReject={rejectMergeGroup}
+            rejected={rejectedAuto}
+            picked={manualPick}
+            onPickedChange={setManualPick}
+            onMakeManual={makeManualGroup}
+            onApply={() => { void applyMerges() }}
+            onClose={() => { setMergeMode(false); setManualPick(new Set()); setManualGroups([]) }}
+            onClearManual={() => { setManualGroups([]); setManualPick(new Set()) }}
+          />
+        ) : (
           <>
 <TranscriptList
           sentences={localSentences}
@@ -2739,21 +2799,13 @@ function TranscriptPanel({
           onPlayPressEnd={player.playPressEnd}
           onPlayPressCancel={player.playPressCancel}
           onRowClick={(s) => {
-            if (mergeMode) { paintWithBrush(s.id); return }
             setActiveId(s.id)
             coding?.selectSentence(s.id)
           }}
-          rowStyle={(s, active) => {
-            const color = mergeMode ? paintColors[s.id] : undefined
-            return {
-              background: mergeMode
-                ? color === 1 ? 'var(--primary-soft)' : color === 2 ? 'var(--warning)' : 'var(--surface)'
-                : active ? 'var(--primary-soft)' : 'transparent',
-              borderLeft: mergeMode
-                ? `3px solid ${color === 1 ? 'var(--primary)' : color === 2 ? 'var(--warning)' : 'transparent'}`
-                : active ? '3px solid var(--primary)' : '3px solid transparent',
-            }
-          }}
+          rowStyle={(_s, active) => ({
+            background: active ? 'var(--primary-soft)' : 'transparent',
+            borderLeft: active ? '3px solid var(--primary)' : '3px solid transparent',
+          })}
           renderBody={(s) => (
                   editingId === s.id ? (
                     <div className="transcript-edit" onClick={(e) => e.stopPropagation()}>
@@ -2883,30 +2935,8 @@ function TranscriptPanel({
 
           )}
         />
-{reviewMode === 'merge' && (
-          <MergePanel
-            sentences={localSentences}
-            groups={mergeableGroups}
-            reducible={mergeReducible}
-            busy={merging}
-            applyLabel={`合并全部（可减少 ${mergeReducible} 句）`}
-            hint="左边涂色 → 这里显示每组框住的句子和合并后的内容；点「合并全部」才写入新版本。"
-            onApply={() => { void mergeAllGroups() }}
-          />
-        )}
-{reviewMode === 'resegment' && resegPreview && (
-          <ResegmentPanel
-            preview={resegPreview}
-            sourceSentences={localSentences}
-            stage={resegStage}
-            running={resegmenting}
-            done={resegDone}
-            applyLabel="应用并生成新版本"
-            onApply={() => { void applyResegment() }}
-            onClose={() => { setResegOpen(false); setResegPreview(null); setResegDone(false) }}
-            onStop={() => { void stopResegment() }}
-          />
-        )}          </>
+
+          </>
         )}
         </div>
       </div>
