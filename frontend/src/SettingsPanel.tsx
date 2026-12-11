@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import * as api from './api'
 import { jobFor, useModels } from './useModels'
-import type { AppSettings, ModelJob, ModelOption, ModelStatus, SettingsPayload } from './types'
+import type { AppSettings, ModelJob, ModelOption, ModelState, ModelStatus, SettingsPayload } from './types'
 import { ICON_BTN, DownloadIcon, RefreshIcon, StopIcon } from './icons'
 
 // 设置弹层：身份 + 模型。模型选项由后端 S-1 返回（唯一权威），
@@ -268,7 +268,7 @@ export default function SettingsPanel({
                   onSelect={() => void patch({ asr_model: m.id }, { asr_model: m.id })}
                   status={statusOf('asr', m.id)}
                   job={jobFor(models, 'asr', m.id)}
-                  onDownload={() => void download('asr', m.id)}
+                  onDownload={() => void download('asr', m.id, statusOf('asr', m.id)?.state === 'corrupt')}
                 />
               ))}
               <Hint>换档后，下一段录音会用新模型；当前录音的转写结果不受影响。未下载的档位可以先下载，下完再选。</Hint>
@@ -283,7 +283,7 @@ export default function SettingsPanel({
                   onSelect={() => void patch({ llm_model: m.id }, { llm_model: m.id })}
                   status={statusOf('llm', m.id)}
                   job={jobFor(models, 'llm', m.id)}
-                  onDownload={() => void download('llm', m.id)}
+                  onDownload={() => void download('llm', m.id, statusOf('llm', m.id)?.state === 'corrupt')}
                   onCancel={(id) => void cancel(id)}
                 />
               ))}
@@ -497,7 +497,25 @@ function ModelRow({
   const running = job?.status === 'running'
   const failed = job?.status === 'error'
   const stopped = job?.status === 'cancelled'
-  const ready = status?.downloaded || job?.status === 'done'
+  // 以磁盘校验结果为准：下载任务说 done 但文件不完整时，不能显示「已下载」。
+  const state: ModelState = status?.state ?? (job?.status === 'done' ? 'ready' : 'absent')
+  const ready = state === 'ready'
+  const corrupt = state === 'corrupt'
+  const partial = state === 'partial'
+  const lastError = status?.last_error || job?.error || ''
+  const stateLabel = running
+    ? `下载中 ${job?.progress ?? 0}%`
+    : failed
+      ? '下载失败'
+      : stopped
+        ? '已停止'
+        : ready
+          ? '已下载'
+          : corrupt
+            ? '文件损坏，需重下'
+            : partial
+              ? '未下完，可续传'
+              : '未下载'
   return (
     <div
       style={{
@@ -526,13 +544,27 @@ function ModelRow({
           <span
             style={{
               fontSize: 11,
-              color: ready ? '#1e7e34' : running ? '#8a5a00' : failed ? '#b00020' : '#8a8f98',
-              background: ready ? '#e9f7ee' : running ? '#fff4e0' : failed ? '#fdecea' : '#f3f4f6',
+              color: ready
+                ? '#1e7e34'
+                : running
+                  ? '#8a5a00'
+                  : failed || corrupt
+                    ? '#b00020'
+                    : partial
+                      ? '#8a5a00'
+                      : '#8a8f98',
+              background: ready
+                ? '#e9f7ee'
+                : running || partial
+                  ? '#fff4e0'
+                  : failed || corrupt
+                    ? '#fdecea'
+                    : '#f3f4f6',
               borderRadius: 4,
               padding: '1px 6px',
             }}
           >
-          {ready ? '已下载' : running ? `下载中 ${job?.progress ?? 0}%` : failed ? '下载失败' : stopped ? '已停止' : '未下载'}
+          {stateLabel}
           </span>
           {!option.available && (
             <span style={{ fontSize: 11, color: '#b36b00', background: '#fff4e0', borderRadius: 4, padding: '1px 6px' }}>
@@ -552,17 +584,32 @@ function ModelRow({
           {!ready && !running && (
             <button
               onClick={onDownload}
-              title={failed ? '重试下载' : stopped ? '继续下载（断点续传）' : '下载模型'}
+              title={
+                corrupt
+                  ? '文件损坏，重新下载'
+                  : failed
+                    ? '重试下载'
+                    : partial
+                      ? '继续下载（断点续传）'
+                      : stopped
+                        ? '继续下载（断点续传）'
+                        : '下载模型'
+              }
               aria-label="下载模型"
               style={{ ...ICON_BTN, marginLeft: 'auto', width: 24, height: 22 }}
             >
-              {failed ? <RefreshIcon size={12} /> : <DownloadIcon size={12} />}
+              {failed || corrupt ? <RefreshIcon size={12} /> : <DownloadIcon size={12} />}
             </button>
           )}
         </div>
         <div style={{ fontSize: 12, color: '#6b7280', marginTop: 2 }}>
           {option.note} · 最低 {option.min_ram} · {option.speed}
         </div>
+        {lastError && !ready && !running && (
+          <div style={{ marginTop: 4, fontSize: 11, color: '#b00020' }}>
+            上次失败：{lastError}
+          </div>
+        )}
         {running && (
           <>
             <div style={{ marginTop: 6, height: 4, background: '#eef0f3', borderRadius: 2 }}>

@@ -35,10 +35,10 @@ export function useModels(pollMs = 1500) {
   }, [running, pollMs, refresh])
 
   const download = useCallback(
-    async (kind: 'asr' | 'llm' | 'embed', key: string) => {
+    async (kind: 'asr' | 'llm' | 'embed', key: string, force = false) => {
       setError('')
       try {
-        await api.downloadModel(kind, key)
+        await api.downloadModel(kind, key, force)
         await refresh()
       } catch (e) {
         setError(String(e))

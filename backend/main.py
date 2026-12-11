@@ -21,6 +21,7 @@ import numpy as np
 
 import audio
 import transcriber
+import model_state
 import collab
 import diarize
 import leaf
@@ -290,24 +291,20 @@ _model_jobs_lock = threading.Lock()
 
 
 def _asr_downloaded(key: str) -> bool:
-    spec = ASR_MODELS.get(key)
-    if spec is None:
-        return False
-    engine = spec.get("engine")
-    try:
-        if engine == "faster-whisper":
-            return not transcriber.FasterWhisperTranscriber(size=spec.get("size")).needs_download()
-        if engine == "sensevoice":
-            return (transcriber.SENSEVOICE_DIR / "model.int8.onnx").is_file()
-        if engine == "qwen3-asr":
-            return (transcriber.QWEN_ASR_DIR / "model.safetensors").is_file()
-    except Exception:
-        return False
-    return False
+    """ASR 档位是否真正可用。
+
+    统一走 model_state（逐文件大小 + SHA256 校验），不再手写路径判断——
+    旧实现里 Whisper 只看目录存在，下载失败一次就永远显示「已下载」。
+    """
+    return model_state.state_of("asr", key) is model_state.ModelState.READY
 
 
 def models_state() -> dict:
-    """设置 / 首启引导用的模型清单：是否已下载、运行时是否可用、下载任务进度。"""
+    """设置 / 首启引导用的模型清单：是否已下载、运行时是否可用、下载任务进度。
+
+    `state` 是唯一可信的状态字段（absent / partial / ready / corrupt），
+    `downloaded` 仅为兼容旧前端保留，等价于 `state == "ready"`。
+    """
     asr = []
     for key, spec in ASR_MODELS.items():
         try:
@@ -315,20 +312,33 @@ def models_state() -> dict:
             available = True
         except Exception:
             available = False
+        desc = model_state.describe("asr", key)
         asr.append({
             **spec,
             "kind": "asr",
             "available": available,
-            "downloaded": _asr_downloaded(key),
+            **desc,
+            "downloaded": desc["state"] == model_state.ModelState.READY.value,
         })
     llm_ready = llm.runtime_available()
     llm_items = []
     for key, spec in llm.LLM_MODELS.items():
+        desc = model_state.describe("llm", key)
         llm_items.append({
             **spec,
             "kind": "llm",
             "available": llm_ready,
-            "downloaded": llm.model_file(key) is not None,
+            **desc,
+            "downloaded": desc["state"] == model_state.ModelState.READY.value,
+        })
+    embed_items = []
+    for key, spec in kb_embed.EMBED_MODELS.items():
+        desc = model_state.describe("embed", key)
+        embed_items.append({
+            **spec,
+            "kind": "embed",
+            **desc,
+            "downloaded": desc["state"] == model_state.ModelState.READY.value,
         })
     with _model_jobs_lock:
         jobs = sorted(
@@ -337,6 +347,7 @@ def models_state() -> dict:
     return {
         "asr": asr,
         "llm": llm_items,
+        "embed": embed_items,
         "jobs": jobs,
         "runtime": {"llm": llm_ready},
     }
@@ -423,16 +434,26 @@ def _run_model_job(job: dict) -> None:
         if job.get("cancel"):
             _set_job(job, status="cancelled", message="已停止")
         else:
-            _set_job(job, status="done", progress=100, message="已就绪")
+            # 下载流程返回成功不代表文件真的完整（历史 bug：目录建好就报成功）。
+            # 以磁盘实际校验结果为准，避免「显示已下载但用不了」。
+            state = model_state.state_of(job["kind"], key)
+            if state is model_state.ModelState.READY:
+                model_state.clear_failure(job["kind"], key)
+                _set_job(job, status="done", progress=100, message="已就绪")
+            else:
+                msg = f"下载不完整（{state.label}），请重试"
+                model_state.record_result(job["kind"], key, False, msg)
+                _set_job(job, status="error", error=msg, message=f"下载失败：{msg}")
     except llm.Cancelled:
         _set_job(
             job, status="cancelled", message="已停止下载（已下载部分保留，再点下载会续传）"
         )
     except Exception as e:  # noqa: BLE001 - 下载失败原因要原样告诉用户
+        model_state.record_result(job.get("kind", ""), job.get("key", ""), False, str(e))
         _set_job(job, status="error", error=str(e), message=f"下载失败：{e}")
 
 
-def start_model_job(kind: str, key: str) -> dict:
+def start_model_job(kind: str, key: str, force: bool = False) -> dict:
     if kind == "embed":
         key = kb_embed._canonical(key)
     catalog = (
@@ -445,6 +466,18 @@ def start_model_job(kind: str, key: str) -> dict:
         raise ValueError("kind 只能是 asr / llm / embed")
     if key not in catalog:
         raise ValueError(f"未知模型：{key}")
+
+    # 校验失败（坏包）或用户要求重下时，先删掉残包：坏文件留着会让续传
+    # 永远无法完成（大小/哈希对不上，而下载器以为已经下过了）。
+    state = model_state.state_of(kind, key)
+    if force or state is model_state.ModelState.CORRUPT:
+        removed = model_state.cleanup_partial(kind, key)
+        if force and state is model_state.ModelState.READY:
+            # 明确要求重下且当前是好的：把整个模型文件删掉再下，否则下载器会跳过。
+            removed += model_state.remove_model(kind, key)
+        if removed:
+            print(f"[模型] 重新下载前清理 {len(removed)} 个文件", flush=True)
+
     with _model_jobs_lock:
         for job in _model_jobs.values():
             if job.get("kind") == kind and job.get("key") == key and job.get("status") == "running":
@@ -2981,7 +3014,11 @@ class Handler(BaseHTTPRequestHandler):
             if data is None:
                 return
             try:
-                job = start_model_job(str(data.get("kind") or "asr"), str(data.get("key") or ""))
+                job = start_model_job(
+                    str(data.get("kind") or "asr"),
+                    str(data.get("key") or ""),
+                    force=bool(data.get("force")),
+                )
             except ValueError as e:
                 self._send_json({"error": str(e)}, status=400)
                 return

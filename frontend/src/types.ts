@@ -309,11 +309,30 @@ export type SettingsPayload = {
   options: { asr: ModelOption[]; llm: ModelOption[] }
 }
 
-/** 模型下载状态：下载与运行时安装分开显示，避免“模型在但跑不起来”的误解。 */
+/**
+ * 模型下载状态。
+ *
+ * `state` 是唯一可信字段，取值固定四种：
+ *   absent  从没下过
+ *   partial 下过但没下完（空目录 / .part 残包）——可续传
+ *   ready   文件齐全且校验通过——真正可用
+ *   corrupt 校验失败（大小或哈希不对）——必须重下
+ *
+ * `downloaded` 是旧字段，等价于 `state === 'ready'`，仅为兼容保留。
+ * 以前各模型判定方式不一（Whisper 只看目录存在），导致下载失败后永远显示
+ * 「已下载」、不给重试按钮，用户被卡死。
+ */
+export type ModelState = 'absent' | 'partial' | 'ready' | 'corrupt'
+
 export type ModelStatus = ModelOption & {
-  kind: 'asr' | 'llm'
+  kind: 'asr' | 'llm' | 'embed'
   engine?: string
   size?: string
+  state: ModelState
+  state_label: string
+  retryable: boolean
+  /** 上次下载失败原因（后端持久化，重启后仍在）；没失败过就是空串。 */
+  last_error: string
   downloaded: boolean
 }
 
@@ -335,6 +354,7 @@ export type ModelJob = {
 export type ModelsPayload = {
   asr: ModelStatus[]
   llm: ModelStatus[]
+  embed?: ModelStatus[]
   jobs: ModelJob[]
   runtime: { llm: boolean }
 }

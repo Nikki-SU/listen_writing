@@ -377,29 +377,13 @@ class FasterWhisperTranscriber(Transcriber):
     def needs_download(self) -> bool:
         """模型是否还没准备好。
 
-        model_ref 是本地目录时直接判目录存在；是 size 名时，除了看目录，
-        还要看 HuggingFace 缓存里是否已有下载完的 model.bin——否则每次启动
-        都会打印「开始下载」，用户会以为每次都在重下 500MB。
+        判定统一交给 model_state：按 WHISPER_FILES 登记的文件逐个校验大小/哈希，
+        不再用「目录存在」这种会误判空目录与残包的方式（那个 bug 会让下载失败一次
+        的用户永远看到「已下载」，前端不给重试按钮）。
         """
-        ref = os.path.expanduser(self.model_ref)
-        if os.path.isdir(ref):
-            return False
-        # 与 huggingface_hub 的优先级一致：HF_HUB_CACHE > HF_HOME/hub
-        cache_dir = os.environ.get("HF_HUB_CACHE") or os.path.join(
-            os.environ.get("HF_HOME", str(DATA_ROOT / "models" / "hf-cache")), "hub"
-        )
-        cache_root = Path(cache_dir) / f"models--Systran--faster-whisper-{self.size}" / "snapshots"
-        if cache_root.is_dir():
-            for snapshot in cache_root.iterdir():
-                # faster-whisper 下载的模型文件是 model.bin；huggingface_hub 1.x
-                # 还可能以 .gguf 或符号链接形式落盘，都算「已下载」，别再提示下载。
-                if (snapshot / "model.bin").is_file():
-                    return False
-                if any(snapshot.glob("*.gguf")):
-                    return False
-                if any(p.is_symlink() and p.name.startswith("model") for p in snapshot.iterdir()):
-                    return False
-        return True
+        import model_state
+
+        return model_state.whisper_state(self.size) is not model_state.ModelState.READY
 
     def ensure_model(self, on_progress: Callable[[int], None] | None = None) -> bool:
         """确保模型可用（必要时联网下载，下载源已在模块导入时决定）。返回是否就绪。
@@ -459,7 +443,11 @@ class SenseVoiceTranscriber(Transcriber):
         self._lock = threading.Lock()
 
     def needs_download(self) -> bool:
-        return not (SENSEVOICE_DIR / "model.int8.onnx").is_file()
+        # 统一走 model_state：同时校验 model.int8.onnx 与 tokens.txt，
+        # 只有解压到一半的残目录不会再被误判成「已下载」。
+        import model_state
+
+        return model_state.sensevoice_state() is not model_state.ModelState.READY
 
     def ensure_model(self, on_progress: Callable[[int], None] | None = None) -> bool:
         try:
@@ -539,7 +527,10 @@ class Qwen3AsrTranscriber(Transcriber):
         self._lock = threading.Lock()
 
     def needs_download(self) -> bool:
-        return not (QWEN_ASR_DIR / "model.safetensors").is_file()
+        # 统一走 model_state：同时校验 model.safetensors 与 config.json。
+        import model_state
+
+        return model_state.qwen_asr_state() is not model_state.ModelState.READY
 
     def ensure_model(self, on_progress: Callable[[int], None] | None = None) -> bool:
         try:

@@ -1389,7 +1389,11 @@ function TranscriptPanel({
 
   const llmKey = polishModel || 'qwen3-4b'
   const llmModelInfo = modelState?.llm.find((m) => m.id === llmKey)
-  const llmDownloaded = llmModelInfo?.downloaded ?? null
+  // 只有 state === 'ready' 才算真下好；partial / corrupt 都要让用户重下。
+  const llmDownloaded =
+    llmModelInfo == null
+      ? null
+      : (llmModelInfo.state ?? (llmModelInfo.downloaded ? 'ready' : 'absent')) === 'ready'
   const llmJob = jobFor(modelState, 'llm', llmKey)
   const llmDownloading = llmJob?.status === 'running'
 

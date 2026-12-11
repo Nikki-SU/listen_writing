@@ -13,9 +13,12 @@ const RECOMMENDED: { kind: 'asr' | 'llm'; key: string }[] = [
   { kind: 'llm', key: 'qwen3-4b' },
 ]
 
+/** 只有 state === 'ready' 才算真的下好了；partial/corrupt 都要重新下载。 */
 function downloaded(models: ModelsPayload, kind: 'asr' | 'llm', key: string): boolean {
   const list = kind === 'asr' ? models.asr : models.llm
-  return list.some((m) => m.id === key && m.downloaded)
+  const item = list.find((m) => m.id === key)
+  if (!item) return false
+  return (item.state ?? (item.downloaded ? 'ready' : 'absent')) === 'ready'
 }
 
 function labelOf(models: ModelsPayload, kind: 'asr' | 'llm', key: string): string {
@@ -77,6 +80,11 @@ export default function ModelSetup({ onClose }: { onClose: () => void }) {
           {RECOMMENDED.map((item) => {
             const ready = downloaded(models, item.kind, item.key)
             const job = jobFor(models, item.kind, item.key)
+            const list = item.kind === 'asr' ? models.asr : models.llm
+            const status = list.find((m) => m.id === item.key)
+            const state = status?.state ?? 'absent'
+            const lastError = status?.last_error || job?.error || ''
+            const broken = state === 'corrupt' || state === 'partial'
             return (
               <div
                 key={`${item.kind}:${item.key}`}
@@ -105,14 +113,18 @@ export default function ModelSetup({ onClose }: { onClose: () => void }) {
                         ? `下载中 ${job.progress}%`
                         : job?.status === 'error'
                           ? '下载失败'
-                          : '排队中'}
+                          : state === 'corrupt'
+                            ? '文件损坏，需重下'
+                            : state === 'partial'
+                              ? '未下完，可续传'
+                              : '排队中'}
                   </span>
                   {!ready && (!job || job.status === 'error') && (
                     <button
                       onClick={() => void download(item.kind, item.key)}
                       style={{ fontSize: 11, padding: '2px 8px' }}
                     >
-                      重试
+                      {broken ? '重新下载' : '重试'}
                     </button>
                   )}
                 </div>
@@ -132,8 +144,8 @@ export default function ModelSetup({ onClose }: { onClose: () => void }) {
                     <div style={{ marginTop: 4, fontSize: 11, color: '#8a8f98' }}>{job.message}</div>
                   </>
                 )}
-                {job?.status === 'error' && (
-                  <div style={{ marginTop: 4, fontSize: 11, color: '#b00020' }}>{job.error || job.message}</div>
+                {lastError && !ready && job?.status !== 'running' && (
+                  <div style={{ marginTop: 4, fontSize: 11, color: '#b00020' }}>{lastError}</div>
                 )}
               </div>
             )

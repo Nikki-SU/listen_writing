@@ -145,12 +145,25 @@ def embed_texts(texts: list[str], key: str) -> list[list[float]]:
 
 
 def status() -> dict:
-    """前端展示：哪些向量模型就绪、同时装载上限。"""
+    """前端展示：哪些向量模型就绪、同时装载上限。
+
+    `ready` 统一走 model_state 的完整性校验（大小 + SHA256），不再只看文件是否存在。
+    """
+    import model_state
+
+    models = []
+    for k, v in EMBED_MODELS.items():
+        state = model_state.embed_state(k)
+        models.append({
+            "key": k,
+            "label": v["label"],
+            "ready": state is model_state.ModelState.READY,
+            "state": state.value,
+            "state_label": state.label,
+            "last_error": model_state.last_failure("embed", k),
+        })
     return {
-        "models": [
-            {"key": k, "label": v["label"], "ready": model_file(k) is not None}
-            for k, v in EMBED_MODELS.items()
-        ],
+        "models": models,
         "max_loaded": _max_loaded(),
         "loaded": list(_engines.keys()),
     }
