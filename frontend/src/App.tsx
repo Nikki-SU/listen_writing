@@ -66,9 +66,17 @@ type UpdateState = 'idle' | UpdatePhase
 
 async function waitForBackend(timeoutMs: number): Promise<boolean> {
   const deadline = Date.now() + timeoutMs
+  let streak = 0
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 1000))
-    if (await api.fetchHealth()) return true
+    if (await api.fetchHealth()) {
+      // 连续两次成功才算真的起来了：进程刚拉起时端口可能已经能连上，
+      // 但请求处理还没就绪，探一次就放行会让紧接着的 fetchVersion 失败。
+      streak += 1
+      if (streak >= 2) return true
+    } else {
+      streak = 0
+    }
   }
   return false
 }
@@ -209,13 +217,39 @@ export default function App() {
     return () => { alive = false; clearInterval(timer) }
   }, [])
 
-  // 后端离线期间每 2 秒探测一次：用户跑完启动器后页面自动连上，无需手动刷新
+  // 后端连通性监控（双向）。
+  //
+  // 之前这里只在 health === 'down' 时启动探测，但 health 只会由 boot() 设置，
+  // 而 boot() 只在挂载时跑一次——于是后端中途挂掉（更新重启、崩溃、用户关窗口）
+  // 页面根本不知道，health 永远停在 'ok'：
+  //   · 顶部仍显示「已连接」，所有请求静默失败；
+  //   · 那条 2 秒重连探测因为 health !== 'down' 永远不启动，也就永远连不回来；
+  //   · 更新流程里 waitForBackend 等到后端起来、boot() 也跑了，
+  //     但页面上的数据（项目/录音/详情）还是重启前的旧快照，看着像"没重连"。
+  //
+  // 现在改成：
+  //   · down  → 每 2 秒重试，一连上就 boot() 重新拉全部数据；
+  //   · ok    → 每 8 秒轻量探活，失败即切 down 并进入上面的快速重试。
+  // 8 秒够快（用户感知不到延迟），又不至于让接口被白刷。
   useEffect(() => {
-    if (health !== 'down') return
+    if (health === 'checking') return
+    let alive = true
+    const period = health === 'down' ? 2000 : 8000
     const timer = setInterval(async () => {
-      if (await api.fetchHealth()) void boot()
-    }, 2000)
-    return () => clearInterval(timer)
+      if (!alive) return
+      const ok = await api.fetchHealth()
+      if (!alive) return
+      if (ok) {
+        // 从离线恢复：重新拉项目/录音/版本，让页面回到真实状态
+        if (health === 'down') void boot()
+      } else if (health === 'ok') {
+        setHealth('down')
+      }
+    }, period)
+    return () => {
+      alive = false
+      clearInterval(timer)
+    }
   }, [health, boot])
 
   const refreshRecordings = useCallback(async (pid: string) => {
@@ -573,7 +607,12 @@ export default function App() {
       markBundleApplied()
       setUpd('idle')
       setUpdText('')
-      void boot()
+      // 重启后页面还拿着重启前的数据快照（项目、录音、当前详情）。
+      // 不重新拉一遍的话，用户看到的还是旧列表，会以为"更新没生效/没连上"。
+      // boot() 会重新拉 version + projects；详情由下面的 detailNonce 触发重取。
+      setHealth('ok')
+      setDetailNonce((n) => n + 1)
+      await boot()
     } catch (e) {
       if (e instanceof DOMException && e.name === 'AbortError') {
         setUpd('available') // 用户取消选文件夹
