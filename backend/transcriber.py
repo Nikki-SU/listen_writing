@@ -33,7 +33,7 @@ from storage import DATA_ROOT
 HF_MIRROR = "https://hf-mirror.com"
 DEFAULT_MODEL_SIZE = "small"
 
-# SenseVoice Small（sherpa-onnx int8，约 229MB）：官方发布包同时含 fp32 与 int8，
+# SenseVoice Small（sherpa-onnx int8，239MB）：官方发布包同时含 fp32 与 int8，
 # 下载后只保留 int8，把 895MB 的 fp32 删掉，兑现 PRD「极轻」的定位。
 SENSEVOICE_PACKAGE = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
 SENSEVOICE_DIR = DATA_ROOT / "models" / "sensevoice" / SENSEVOICE_PACKAGE
@@ -45,6 +45,48 @@ SENSEVOICE_URL = (
 )
 # 官方 release 的精确大小（bytes）；hash 缺失时以大小+解包后 int8 文件存在为准。
 SENSEVOICE_SIZE = 1_047_870_769
+
+# --- 按文件下载（优先路线）------------------------------------------------
+# 为什么不再只下 1GB 压缩包：那个包里 895MB 的 fp32 模型我们根本不用，
+# 真正要的只有 int8 的 239MB。按文件下省 4.5 倍流量，而流量正是国内
+# 用户最缺的东西（实测华为云 0.11MB/s，1GB 要 161 分钟）。
+#
+# 文件名/大小/SHA256 来自实测下载（2026-12-11 完整下完并校验）：
+#   model.int8.onnx  239,233,841 字节
+#   tokens.txt           315,894 字节
+# 仓库是 sherpa-onnx 作者 csukuangfj 在 HuggingFace 上的官方发布仓库。
+SENSEVOICE_REPO = f"csukuangfj/{SENSEVOICE_PACKAGE}"
+SENSEVOICE_FILES: dict[str, tuple[int, str]] = {
+    "model.int8.onnx": (
+        239_233_841,
+        "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51",
+    ),
+    "tokens.txt": (
+        315_894,
+        "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc",
+    ),
+}
+
+# 官方下载页：给「网络实在下不动」的用户一个即点即下的入口。
+# 手动下载不是让用户自己去搜——必须是点开就能下，且说清楚是网络问题。
+SENSEVOICE_DOWNLOAD_PAGES = [
+    {
+        "label": "HuggingFace（官方仓库）",
+        "url": f"https://huggingface.co/{SENSEVOICE_REPO}/tree/main",
+        "files": ["model.int8.onnx", "tokens.txt"],
+    },
+    {
+        "label": "hf-mirror（国内镜像）",
+        "url": f"https://hf-mirror.com/{SENSEVOICE_REPO}/tree/main",
+        "files": ["model.int8.onnx", "tokens.txt"],
+    },
+    {
+        "label": "ModelScope（阿里，国内快）",
+        "url": "https://modelscope.cn/models/iic/SenseVoiceSmall/files",
+        "files": ["model.pt"],
+        "note": "这是 PyTorch 权重，需用本页的「导入」转换；一般优先用上面两个直链",
+    },
+]
 
 # Qwen3-ASR-0.6B（官方 Transformers 原生权重，约 1.2GB）。0.6B fp32 在 CPU 上约 2.5GB 内存。
 QWEN_ASR_REPO = "Qwen/Qwen3-ASR-0.6B-hf"
@@ -300,17 +342,94 @@ def _download_with_mirrors(
 
 
 
-def _ensure_sensevoice(on_status: Callable[[str], None] | None = None) -> bool:
-    model = SENSEVOICE_DIR / "model.int8.onnx"
-    tokens = SENSEVOICE_DIR / "tokens.txt"
-    if model.is_file() and tokens.is_file():
+def sensevoice_ready() -> bool:
+    return (SENSEVOICE_DIR / "model.int8.onnx").is_file() and (
+        SENSEVOICE_DIR / "tokens.txt"
+    ).is_file()
+
+
+def _download_sensevoice_files(
+    on_status: Callable[[str], None] | None = None,
+    on_progress: Callable[[int, int, float], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
+) -> bool:
+    """按文件下载 SenseVoice（首选路线）：只下 239MB int8 + 350KB tokens。
+
+    为什么这条路优先：官方 1GB 压缩包里 895MB 的 fp32 我们根本不用。
+    按文件下省 4.5 倍流量，而国内用户的瓶颈正是流量与速度。
+
+    源顺序由 netenv 决定（国内 hf-mirror 优先、国外 huggingface 优先）。
+    hf-mirror 大文件实测会中途断（0.05MB/s 且会停），但支持 Range 续传，
+    所以 download_one 的重试+续传是必需的，不能只试一次。
+    """
+    import fetch as fetch_mod
+
+    SENSEVOICE_DIR.mkdir(parents=True, exist_ok=True)
+    total_bytes = sum(size for size, _ in SENSEVOICE_FILES.values())
+    done_bytes = 0
+    for name, (size, sha) in SENSEVOICE_FILES.items():
+        dest = SENSEVOICE_DIR / name
+        if dest.is_file() and dest.stat().st_size == size:
+            if fetch_mod.sha256_of(dest) == sha:
+                done_bytes += size
+                continue
+        if on_status:
+            on_status(f"正在下载 SenseVoice · {name}（{size / 1e6:.0f}MB，可断点续传）…")
+        print(f"[模型] 正在下载 SenseVoice · {name}（{size / 1e6:.0f}MB）……")
+        rf = fetch_mod.RemoteFile(
+            name=f"SenseVoice {name}",
+            repo=SENSEVOICE_REPO,
+            filename=name,
+            size=size,
+            sha256=sha,
+            dest=dest,
+            # ModelScope 没有这个仓库（实测 404），不能让它排在前面白试一轮。
+            # 只有 HuggingFace 生态有 sherpa-onnx 作者的发布仓库。
+            include_modelscope=False,
+        )
+        base = done_bytes
+
+        def progress(d: int, t: int, sp: float, _b=base) -> None:
+            if on_progress:
+                on_progress(_b + d, total_bytes, sp)
+
+        fetch_mod.fetch(rf, on_progress=progress, should_stop=should_stop)
+        done_bytes += size
+    return sensevoice_ready()
+
+
+def _ensure_sensevoice(
+    on_status: Callable[[str], None] | None = None,
+    on_progress: Callable[[int, int, float], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
+) -> bool:
+    """准备 SenseVoice：优先按文件下（239MB），失败再退回 1GB 发布包。
+
+    退回发布包是兜底：hf-mirror 大文件不稳时，华为云镜像仍可能拿到整包。
+    """
+    if sensevoice_ready():
         return True
     with _MODEL_LOCK:
-        if model.is_file() and tokens.is_file():
+        if sensevoice_ready():
             return True
+        last_error: Exception | None = None
+        import fetch as fetch_mod
+
+        try:
+            if _download_sensevoice_files(on_status, on_progress, should_stop):
+                return True
+        except fetch_mod.Cancelled:
+            raise  # 用户点了停止，不能当成失败去换路线
+        except Exception as e:  # noqa: BLE001 - 按文件失败则退回发布包
+            last_error = e
+            print(f"[模型] SenseVoice 按文件下载失败（{e}），改用官方发布包……")
+            if on_status:
+                on_status(f"按文件下载失败（{e}），改用官方发布包（1GB）…")
+
+        # 兜底：官方 1GB 发布包（解压后只留 int8）
         if on_status:
-            on_status("正在下载 SenseVoice Small（约 1GB 发布包，解压后仅保留 229MB int8 模型）…")
-        print("[模型] 正在下载 SenseVoice Small（约 1GB 发布包，解压后仅保留 229MB int8 模型）……")
+            on_status("正在下载 SenseVoice Small（1GB 发布包，解压后仅保留 239MB int8 模型）…")
+        print("[模型] 正在下载 SenseVoice Small（1GB 发布包）……")
         with tempfile.TemporaryDirectory() as tmpdir:
             archive = Path(tmpdir) / f"{SENSEVOICE_PACKAGE}.tar.bz2"
             _download_with_mirrors(
@@ -326,14 +445,114 @@ def _ensure_sensevoice(on_status: Callable[[str], None] | None = None) -> bool:
                     tar.extractall(tmpdir)
             extracted = Path(tmpdir) / SENSEVOICE_PACKAGE
             if not (extracted / "model.int8.onnx").is_file():
-                raise RuntimeError("SenseVoice 发布包里没有 model.int8.onnx")
+                raise RuntimeError(
+                    f"SenseVoice 发布包里没有 model.int8.onnx"
+                    + (f"（按文件下载也失败：{last_error}）" if last_error else "")
+                )
             if SENSEVOICE_DIR.exists():
                 shutil.rmtree(SENSEVOICE_DIR)
             SENSEVOICE_DIR.parent.mkdir(parents=True, exist_ok=True)
             shutil.copytree(extracted, SENSEVOICE_DIR)
             # 发布包里的 fp32 模型 895MB，产品只用 int8，删掉省磁盘。
             (SENSEVOICE_DIR / "model.onnx").unlink(missing_ok=True)
-    return model.is_file()
+    return sensevoice_ready()
+
+
+def import_sensevoice_file(src: Path, original_name: str = "") -> str:
+    """导入用户手动下载的 SenseVoice 文件。
+
+    支持三种情况，都自动识别、不让用户选：
+      1. model.int8.onnx 单文件  → 直接放进模型目录
+      2. tokens.txt 单文件       → 直接放进模型目录
+      3. tar.bz2 发布包          → 解压后取 int8 模型与 tokens
+      4. 目录（含上面文件）      → 复制需要的文件
+
+    `original_name`：上传场景下 src 是随机临时名，必须靠原始文件名判断类型。
+    没有它就会把 model.int8.onnx 当成"不认识的文件"——这个坑踩过。
+
+    返回一句给用户看的结果说明；失败抛 ValueError（带明确原因）。
+    """
+    import fetch as fetch_mod
+
+    if not src.exists():
+        raise ValueError("文件不存在")
+    # 上传到临时目录时文件名会变，用调用方给的原始名判断
+    name = original_name or src.name
+    SENSEVOICE_DIR.mkdir(parents=True, exist_ok=True)
+    model_dest = SENSEVOICE_DIR / "model.int8.onnx"
+    tokens_dest = SENSEVOICE_DIR / "tokens.txt"
+
+    def _place_model(p: Path) -> str:
+        size, sha = SENSEVOICE_FILES["model.int8.onnx"]
+        actual = p.stat().st_size
+        if actual != size:
+            raise ValueError(
+                f"模型文件大小不对（{actual:,} 字节，应为 {size:,}）。"
+                "可能下载没完成，或拿错了文件（要 model.int8.onnx，不是 model.onnx）"
+            )
+        if fetch_mod.sha256_of(p) != sha:
+            raise ValueError("模型文件校验失败（SHA256 不匹配），可能下载损坏，请重新下载")
+        if p.resolve() != model_dest.resolve():
+            shutil.copy2(p, model_dest)
+        return "模型"
+
+    def _place_tokens(p: Path) -> str:
+        size, sha = SENSEVOICE_FILES["tokens.txt"]
+        if p.stat().st_size != size:
+            raise ValueError(f"tokens.txt 大小不对（{p.stat().st_size:,} 字节，应为 {size:,}）")
+        if fetch_mod.sha256_of(p) != sha:
+            raise ValueError("tokens.txt 校验失败，可能下载损坏")
+        if p.resolve() != tokens_dest.resolve():
+            shutil.copy2(p, tokens_dest)
+        return "词表"
+
+    got: list[str] = []
+
+    if src.is_file():
+        suffix = src.suffix.lower()
+        if suffix in (".bz2", ".tbz2") or name.endswith(".tar.bz2"):
+            with tempfile.TemporaryDirectory() as tmpdir:
+                with tarfile.open(src, "r:bz2") as tar:
+                    try:
+                        tar.extractall(tmpdir, filter="data")
+                    except TypeError:
+                        tar.extractall(tmpdir)
+                found_model = next(Path(tmpdir).rglob("model.int8.onnx"), None)
+                found_tokens = next(Path(tmpdir).rglob("tokens.txt"), None)
+                if not found_model:
+                    raise ValueError("压缩包里没有 model.int8.onnx")
+                got.append(_place_model(found_model))
+                if found_tokens:
+                    got.append(_place_tokens(found_tokens))
+        elif name == "model.int8.onnx":
+            got.append(_place_model(src))
+        elif name == "tokens.txt":
+            got.append(_place_tokens(src))
+        else:
+            raise ValueError(
+                f"不认识的文件「{name}」。需要 model.int8.onnx 或 tokens.txt，"
+                "也可以是官方 tar.bz2 发布包"
+            )
+    elif src.is_dir():
+        found_model = next(iter(src.rglob("model.int8.onnx")), None)
+        found_tokens = next(iter(src.rglob("tokens.txt")), None)
+        if not found_model and not found_tokens:
+            raise ValueError("这个文件夹里没找到 model.int8.onnx 或 tokens.txt")
+        if found_model:
+            got.append(_place_model(found_model))
+        if found_tokens:
+            got.append(_place_tokens(found_tokens))
+    else:
+        raise ValueError("不支持的路径类型")
+
+    if not sensevoice_ready():
+        missing = []
+        if not model_dest.is_file():
+            missing.append("model.int8.onnx")
+        if not tokens_dest.is_file():
+            missing.append("tokens.txt")
+        return f"已导入 {'、'.join(got)}，但还缺 {'、'.join(missing)}，请一并导入"
+    return f"已导入 {'、'.join(got)}，SenseVoice 现在可用了"
 
 
 def _ensure_qwen_asr(on_status: Callable[[str], None] | None = None) -> bool:

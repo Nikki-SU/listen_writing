@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import * as api from './api'
 import { jobFor, useModels } from './useModels'
@@ -503,6 +503,13 @@ function ModelRow({
   const corrupt = state === 'corrupt'
   const partial = state === 'partial'
   const lastError = status?.last_error || job?.error || ''
+  const manual = status?.manual
+  // 手动下载/导入只在「还没装好」时出现：装好了就不打扰用户。
+  const showManual = Boolean(manual?.importable) && !ready && !running
+  const [importing, setImporting] = useState(false)
+  const [importMsg, setImportMsg] = useState('')
+  const [importErr, setImportErr] = useState('')
+  const fileRef = useRef<HTMLInputElement | null>(null)
   const stateLabel = running
     ? `下载中 ${job?.progress ?? 0}%`
     : failed
@@ -608,6 +615,103 @@ function ModelRow({
         {lastError && !ready && !running && (
           <div style={{ marginTop: 4, fontSize: 11, color: '#b00020' }}>
             上次失败：{lastError}
+          </div>
+        )}
+        {showManual && manual && (
+          <div
+            style={{
+              marginTop: 8,
+              padding: '8px 10px',
+              borderRadius: 6,
+              background: '#f7f8fa',
+              border: '1px solid #e6e8ec',
+            }}
+          >
+            <div style={{ fontSize: 11, color: '#6b7280', lineHeight: 1.6 }}>
+              {manual.hint}
+            </div>
+            <div style={{ marginTop: 6, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {manual.pages.map((p) => (
+                <a
+                  key={p.url}
+                  href={p.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{
+                    fontSize: 11,
+                    padding: '3px 8px',
+                    borderRadius: 4,
+                    border: '1px solid #c9d4e3',
+                    background: '#fff',
+                    color: '#1f6feb',
+                    textDecoration: 'none',
+                  }}
+                  title={`打开即可下载：${p.files.join('、')}`}
+                >
+                  {p.label} ↗
+                </a>
+              ))}
+            </div>
+            <div style={{ marginTop: 6, fontSize: 11, color: '#8a8f98' }}>
+              需要下载：
+              {manual.files.map((f, i) => (
+                <span key={f.name}>
+                  {i > 0 && '、'}
+                  <code style={{ fontSize: 11 }}>{f.name}</code>
+                  <span style={{ color: '#b0b4bb' }}>（{(f.size / 1e6).toFixed(0)}MB）</span>
+                </span>
+              ))}
+            </div>
+            <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <button
+                onClick={() => fileRef.current?.click()}
+                disabled={importing}
+                style={{
+                  fontSize: 11,
+                  padding: '4px 10px',
+                  borderRadius: 4,
+                  border: '1px solid #1f6feb',
+                  background: importing ? '#eef2f8' : '#fff',
+                  color: importing ? '#8a8f98' : '#1f6feb',
+                  cursor: importing ? 'default' : 'pointer',
+                }}
+              >
+                {importing ? '导入中…' : '导入已下载的文件'}
+              </button>
+              <input
+                ref={fileRef}
+                type="file"
+                accept=".onnx,.txt,.bz2,.tbz2"
+                multiple
+                style={{ display: 'none' }}
+                onChange={async (e) => {
+                  const files = Array.from(e.target.files || [])
+                  if (!files.length) return
+                  setImporting(true)
+                  setImportMsg('')
+                  setImportErr('')
+                  try {
+                    // 逐个导入：两个文件（onnx + tokens）都要，缺一个后端会说明。
+                    const msgs: string[] = []
+                    for (const f of files) {
+                      msgs.push(await api.importModelFile('asr', 'sensevoice-small', f))
+                    }
+                    setImportMsg(msgs.join('；'))
+                  } catch (err) {
+                    setImportErr(err instanceof Error ? err.message : String(err))
+                  } finally {
+                    setImporting(false)
+                    if (fileRef.current) fileRef.current.value = ''
+                  }
+                }}
+              />
+            </div>
+            {importMsg && (
+              <div style={{ marginTop: 6, fontSize: 11, color: '#1e7e34' }}>{importMsg}</div>
+            )}
+            {importErr && (
+              <div style={{ marginTop: 6, fontSize: 11, color: '#b00020' }}>{importErr}</div>
+            )}
           </div>
         )}
         {running && (

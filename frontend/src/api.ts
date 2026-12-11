@@ -1282,6 +1282,50 @@ export async function cancelModelJob(jobId: string): Promise<ModelJob> {
   return data.job
 }
 
+/**
+ * 导入用户手动下载的模型文件。
+ *
+ * 为什么需要这条路：SenseVoice 的官方源都在境外，国内直连实测只有
+ * 0.05–0.11 MB/s（239MB 要 70+ 分钟），而浏览器下载器有更好的重试与
+ * 多线程能力。让用户用浏览器下好再导进来，比在应用里干等快得多。
+ *
+ * 文件内容走 base64 放在 JSON 里：单文件最大 239MB，本机回环传输够快，
+ * 也不用在后端引 multipart 解析器。
+ */
+export async function importModelFile(
+  kind: 'asr' | 'llm' | 'embed',
+  key: string,
+  file: File,
+): Promise<string> {
+  const data = await json<{ ok: boolean; message: string }>(
+    await fetch(`${BACKEND}/api/models/import`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        kind,
+        key,
+        filename: file.name,
+        data: await fileToBase64(file),
+      }),
+    }),
+  )
+  return data.message
+}
+
+/** 把 File 读成 base64（去掉 data:...;base64, 前缀）。 */
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      const s = String(reader.result || '')
+      const comma = s.indexOf(',')
+      resolve(comma >= 0 ? s.slice(comma + 1) : s)
+    }
+    reader.onerror = () => reject(new Error('读取文件失败'))
+    reader.readAsDataURL(file)
+  })
+}
+
 /** 转写失败后的重试；后端会复位状态并重新排队。 */
 export async function retryTranscribe(
   projectId: string,

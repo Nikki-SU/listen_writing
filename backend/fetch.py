@@ -53,6 +53,9 @@ class RemoteFile:
     sha256: str = ""                # 精确 SHA256；为空则只校验大小
     dest: Path | None = None        # 目标路径；由调用方填
     extra_urls: list[str] = field(default_factory=list)  # 覆盖/补充下载源
+    # 有些仓库只存在于 HuggingFace 生态（如 sherpa-onnx 作者的发布仓库），
+    # ModelScope 上根本没有，留在列表里只会白试一轮 404。
+    include_modelscope: bool = True
 
 
 def model_urls(file: RemoteFile, include_modelscope: bool = True) -> list[str]:
@@ -69,7 +72,8 @@ def model_urls(file: RemoteFile, include_modelscope: bool = True) -> list[str]:
     import netenv
 
     out: list[str] = []
-    for source in netenv.hf_source_order(include_modelscope=include_modelscope):
+    want_modelscope = include_modelscope and file.include_modelscope
+    for source in netenv.hf_source_order(include_modelscope=want_modelscope):
         out.append(netenv.hf_url(source, file.repo, file.filename))
     out.extend(file.extra_urls)
     # 去重且保序

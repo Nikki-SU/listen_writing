@@ -314,13 +314,29 @@ def models_state() -> dict:
         except Exception:
             available = False
         desc = model_state.describe("asr", key)
-        asr.append({
+        item = {
             **spec,
             "kind": "asr",
             "available": available,
             **desc,
             "downloaded": desc["state"] == model_state.ModelState.READY.value,
-        })
+        }
+        # SenseVoice 在国内源很慢，给「即点即下」的官方页面 + 导入入口。
+        # 不是让用户自己去搜：点开就是文件列表，下完拖回来导入即可。
+        if key == "sensevoice-small":
+            item["manual"] = {
+                "pages": transcriber.SENSEVOICE_DOWNLOAD_PAGES,
+                "files": [
+                    {"name": name, "size": size, "sha256": sha}
+                    for name, (size, sha) in transcriber.SENSEVOICE_FILES.items()
+                ],
+                "importable": True,
+                "hint": (
+                    "如果下载一直很慢或中断，说明是你的网络到境外服务器不通畅（不是软件故障）。"
+                    "点下面的链接可直接下载这两个文件，下好后用「导入」选文件即可。"
+                ),
+            }
+        asr.append(item)
     llm_ready = llm.runtime_available()
     llm_items = []
     for key, spec in llm.LLM_MODELS.items():
@@ -379,6 +395,55 @@ def _download_progress_text(done: int, total: int, speed: float) -> str:
     return text
 
 
+def import_model_file(
+    kind: str, key: str, path: str, filename: str, data_b64: str
+) -> str:
+    """导入用户手动下载的模型文件。
+
+    两种来源，都支持：
+      1. path    —— 本机路径（用户在网页里选了文件，后端直接读；同机场景最省）
+      2. data_b64 —— 上传的字节（浏览器把文件读成 base64 发上来）
+
+    目前只有 SenseVoice 需要这条路：它在国内的官方源都很慢，
+    用户可能从浏览器直接下好，再导进来。其它模型走正常下载即可。
+    """
+    import base64
+    import tempfile as _tempfile
+    from pathlib import Path as _Path
+
+    if kind != "asr" or key != "sensevoice-small":
+        raise ValueError("目前只支持导入 SenseVoice Small；其它模型请直接用下载按钮")
+
+    tmp_path: _Path | None = None
+    try:
+        if path:
+            src = _Path(path)
+            if not src.exists():
+                raise ValueError(f"路径不存在：{path}")
+            return transcriber.import_sensevoice_file(src, original_name=src.name)
+
+        if not data_b64:
+            raise ValueError("没有收到文件内容")
+        raw = base64.b64decode(data_b64)
+        if not raw:
+            raise ValueError("文件是空的")
+        name = filename or "upload.bin"
+        # 保留原始后缀，导入逻辑靠后缀区分 tar.bz2；但类型判定靠 original_name，
+        # 因为 mkstemp 生成的是随机名（踩过这个坑）。
+        suffix = "".join(_Path(name).suffixes) or ".bin"
+        fd, tmp_name = _tempfile.mkstemp(suffix=suffix)
+        os.close(fd)
+        tmp_path = _Path(tmp_name)
+        tmp_path.write_bytes(raw)
+        return transcriber.import_sensevoice_file(tmp_path, original_name=name)
+    finally:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+
+
 def _run_model_job(job: dict) -> None:
     try:
         key = job["key"]
@@ -402,7 +467,15 @@ def _run_model_job(job: dict) -> None:
             engine = spec.get("engine")
             if engine == "sensevoice":
                 ok = transcriber._ensure_sensevoice(
-                    lambda msg: _set_job(job, message=msg, progress=25)
+                    on_status=lambda msg: _set_job(job, message=msg),
+                    on_progress=lambda done, total, speed: _set_job(
+                        job,
+                        message=_download_progress_text(done, total, speed),
+                        progress=_progress_pct(done, total),
+                        received=done,
+                        total=total,
+                    ),
+                    should_stop=lambda: job.get("cancel", False),
                 )
             elif engine == "qwen3-asr":
                 ok = transcriber._ensure_qwen_asr(
@@ -3027,6 +3100,32 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"error": str(e)}, status=400)
                 return
             self._send_json({"job": job}, status=202)
+            return
+
+        if path == "/api/models/import":
+            # 导入用户手动下载的模型文件。
+            # 请求体是二进制原始字节，文件名走 X-Filename 头（和音频上传一致）。
+            # 为什么不做 multipart：本机回环、单文件、不需要表单字段，
+            # 原始字节最省事，也不用引第三方解析器。
+            data = self._read_json_body()
+            if data is None:
+                return
+            try:
+                result = import_model_file(
+                    str(data.get("kind") or ""),
+                    str(data.get("key") or ""),
+                    str(data.get("path") or ""),
+                    str(data.get("filename") or ""),
+                    data.get("data") or "",
+                )
+            except ValueError as e:
+                self._send_json({"error": str(e)}, status=400)
+                return
+            except Exception as e:  # noqa: BLE001 - 导入失败要给出可读原因
+                print(f"[模型] 导入失败：{e}", flush=True)
+                self._send_json({"error": f"导入失败：{e}"}, status=500)
+                return
+            self._send_json({"ok": True, "message": result})
             return
 
         if path == "/api/preflight/start":

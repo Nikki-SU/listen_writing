@@ -324,6 +324,26 @@ export type SettingsPayload = {
  */
 export type ModelState = 'absent' | 'partial' | 'ready' | 'corrupt'
 
+/**
+ * 手动下载 / 导入的入口信息。
+ *
+ * 只给「官方源在国内很慢」的模型（目前是 SenseVoice）。用户点开链接就是
+ * 文件列表，可以直接下载，不用自己去找；下好后用「导入」选文件即可。
+ * 这不是让用户自己解决，而是明确告知「是网络问题，不是软件故障」并给出
+ * 一条确定能走通的路。
+ */
+export type ModelManual = {
+  pages: {
+    label: string
+    url: string
+    files: string[]
+    note?: string
+  }[]
+  files: { name: string; size: number; sha256: string }[]
+  importable: boolean
+  hint: string
+}
+
 export type ModelStatus = ModelOption & {
   kind: 'asr' | 'llm' | 'embed'
   engine?: string
@@ -334,6 +354,8 @@ export type ModelStatus = ModelOption & {
   /** 上次下载失败原因（后端持久化，重启后仍在）；没失败过就是空串。 */
   last_error: string
   downloaded: boolean
+  /** 有值表示这个模型支持「手动下载 + 导入」兜底（目前只有 SenseVoice）。 */
+  manual?: ModelManual
 }
 
 export type ModelJob = {
