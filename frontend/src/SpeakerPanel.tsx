@@ -101,7 +101,7 @@ export default function SpeakerPanel({
                   className="text-tool"
                   onClick={() => onDelete(sp)}
                   title="只从名单移除；已标这个名字的句子保留不动"
-                  style={{ color: '#b00020' }}
+                  style={{ color: 'var(--danger)' }}
                 >
                   删除
                 </button>

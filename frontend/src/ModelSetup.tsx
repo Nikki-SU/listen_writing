@@ -52,7 +52,7 @@ export default function ModelSetup({ onClose }: { onClose: () => void }) {
     return (
       <Overlay>
         <h2 style={{ margin: 0, fontSize: 18 }}>模型已就绪</h2>
-        <p style={{ margin: '10px 0 18px', fontSize: 13, color: '#6b7280', lineHeight: 1.7 }}>
+        <p style={{ margin: '10px 0 18px', fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.7 }}>
           转写与 AI 能力都已在本地可用，录音数据全程不出本机。
         </p>
         <button onClick={onClose} style={primaryBtn}>
@@ -65,14 +65,14 @@ export default function ModelSetup({ onClose }: { onClose: () => void }) {
   return (
     <Overlay>
       <h2 style={{ margin: 0, fontSize: 18 }}>正在准备本地模型</h2>
-      <p style={{ margin: '8px 0 0', fontSize: 12, color: '#8a8f98', lineHeight: 1.7 }}>
-        首次使用需要下载转写与 AI 模型（合计约 4GB）。已经在自动下载，你可以先去建项目、传录音；
-        关掉这个窗口也不会中断，进度可在「设置」里查看。
+      <p style={{ margin: '8px 0 0', fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.7, maxWidth: '42em' }}>
+        首次使用需要下载转写与 AI 模型（合计约 4GB）。已经在自动下载，
+        你可以先去建项目、传录音；关掉这个窗口也不会中断，进度可在「设置」里查看。
       </p>
 
-      {error && <div style={{ color: '#b00020', fontSize: 12, marginTop: 10 }}>{error}</div>}
+      {error && <div style={{ color: 'var(--danger)', fontSize: 12, marginTop: 10 }}>{error}</div>}
       {!models && !error && (
-        <div style={{ color: '#8a8f98', fontSize: 13, marginTop: 18 }}>正在读取本机模型状态…</div>
+        <div style={{ color: 'var(--text-muted)', fontSize: 13, marginTop: 18 }}>正在读取本机模型状态…</div>
       )}
 
       {models && (
@@ -89,22 +89,22 @@ export default function ModelSetup({ onClose }: { onClose: () => void }) {
               <div
                 key={`${item.kind}:${item.key}`}
                 style={{
-                  border: '1px solid #eceef1',
+                  border: '1px solid var(--line)',
                   borderRadius: 8,
                   padding: '10px 12px',
-                  background: ready ? '#f6fbf7' : '#fff',
+                  background: ready ? 'var(--success-soft)' : 'var(--surface)',
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <span style={{ fontSize: 13, fontWeight: 600 }}>{labelOf(models, item.kind, item.key)}</span>
-                  <span style={{ fontSize: 11, color: '#8a8f98' }}>
+                  <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                     {item.kind === 'asr' ? '转写' : 'AI'}
                   </span>
                   <span
                     style={{
                       marginLeft: 'auto',
-                      fontSize: 11,
-                      color: ready ? '#1e7e34' : job?.status === 'error' ? '#b00020' : '#8a5a00',
+                      fontSize: 12,
+                      color: ready ? 'var(--success)' : job?.status === 'error' ? 'var(--danger)' : 'var(--warning)',
                     }}
                   >
                     {ready
@@ -122,7 +122,7 @@ export default function ModelSetup({ onClose }: { onClose: () => void }) {
                   {!ready && (!job || job.status === 'error') && (
                     <button
                       onClick={() => void download(item.kind, item.key)}
-                      style={{ fontSize: 11, padding: '2px 8px' }}
+                      style={{ fontSize: 12, padding: '2px 8px' }}
                     >
                       {broken ? '重新下载' : '重试'}
                     </button>
@@ -130,22 +130,22 @@ export default function ModelSetup({ onClose }: { onClose: () => void }) {
                 </div>
                 {job?.status === 'running' && (
                   <>
-                    <div style={{ marginTop: 6, height: 5, background: '#eef0f3', borderRadius: 3 }}>
+                    <div style={{ marginTop: 6, height: 5, background: 'var(--surface-sunken)', borderRadius: 3 }}>
                       <div
                         style={{
                           width: `${Math.max(4, job.progress)}%`,
                           height: 5,
-                          background: '#4285f4',
+                          background: 'var(--primary)',
                           borderRadius: 3,
                           transition: 'width .3s',
                         }}
                       />
                     </div>
-                    <div style={{ marginTop: 4, fontSize: 11, color: '#8a8f98' }}>{job.message}</div>
+                    <div style={{ marginTop: 4, fontSize: 12, color: 'var(--text-muted)' }}>{job.message}</div>
                   </>
                 )}
                 {lastError && !ready && job?.status !== 'running' && (
-                  <div style={{ marginTop: 4, fontSize: 11, color: '#b00020' }}>{lastError}</div>
+                  <div style={{ marginTop: 4, fontSize: 12, color: 'var(--danger)' }}>{lastError}</div>
                 )}
               </div>
             )
@@ -154,7 +154,7 @@ export default function ModelSetup({ onClose }: { onClose: () => void }) {
       )}
 
       {models && !models.runtime.llm && (
-        <p style={{ margin: '10px 0 0', fontSize: 11, color: '#b36b00', lineHeight: 1.7 }}>
+        <p style={{ margin: '10px 0 0', fontSize: 12, color: 'var(--warning)', lineHeight: 1.7 }}>
           AI 纠错运行时（llama-cpp-python）尚未安装：模型可以先下载，但要用 AI 功能需要重新运行一次启动器安装组件。
         </p>
       )}
@@ -171,8 +171,8 @@ export default function ModelSetup({ onClose }: { onClose: () => void }) {
 const primaryBtn = {
   fontSize: 13,
   padding: '7px 16px',
-  background: '#1f6feb',
-  color: '#fff',
+  background: 'var(--primary)',
+  color: 'var(--surface)',
   border: 'none',
   borderRadius: 6,
   cursor: 'pointer',
@@ -199,7 +199,7 @@ function Overlay({ children }: { children: ReactNode }) {
           maxWidth: '100%',
           maxHeight: '86vh',
           overflowY: 'auto',
-          background: '#fff',
+          background: 'var(--surface)',
           borderRadius: 14,
           padding: 24,
           boxShadow: '0 12px 40px rgba(16, 24, 40, 0.18)',

@@ -8,7 +8,7 @@ import SentenceLine from '../SentenceLine'
 import type { CodingCode, CodingEntry, CodingSpan, Sentence } from '../types'
 import { CodeChip, SideTitle, blendColors, densityColor, fmtMs, hexToRgba } from './common'
 
-const CODE_COLORS = ['#5b4bcc', '#2f6fed', '#0f9d9d', '#c2760a']
+const CODE_COLORS = ['var(--info)', 'var(--info)', 'var(--success)', 'var(--warning)']
 
 type Tab = 'reading' | 'codebook' | 'shared'
 
@@ -529,7 +529,7 @@ export default function GroupCodingPanel({
             key={code.id}
             type="button"
             className={`coding-tree-row${activeCodeId === code.id ? ' active' : ''}`}
-            style={{ paddingLeft: 8 + depth * 16, ...(multiSelect && selectedCodes.has(code.id) ? { background: '#eef4ff' } : {}) }}
+            style={{ paddingLeft: 8 + depth * 16, ...(multiSelect && selectedCodes.has(code.id) ? { background: 'var(--primary-soft)' } : {}) }}
             draggable={editable}
             title={editable ? '单击查看，双击删除，拖到别的码上改变层级' : '别人的码，只读'}
             onClick={() => {
@@ -585,7 +585,7 @@ export default function GroupCodingPanel({
       <div style={{ display: 'flex', gap: 12, minHeight: 0, flex: 1 }}>
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
           {!canPlay && (
-            <div style={{ fontSize: 11, color: '#8a5a00', background: '#fff8e6', border: '1px solid #f0d9a8', borderRadius: 6, padding: '5px 8px', marginBottom: 8 }}>
+            <div style={{ fontSize: 11, color: 'var(--warning)', background: 'var(--warning)', border: '1px solid var(--warning)', borderRadius: 6, padding: '5px 8px', marginBottom: 8 }}>
               播放未获批：编码照常可用，只是点句不能播放音频。
             </div>
           )}
@@ -598,13 +598,13 @@ export default function GroupCodingPanel({
           )}
 
           {error && (
-            <div style={{ fontSize: 11, color: '#b00020', background: '#fdecea', borderRadius: 6, padding: '5px 8px', marginBottom: 8 }}>
+            <div style={{ fontSize: 11, color: 'var(--danger)', background: 'var(--danger-soft)', borderRadius: 6, padding: '5px 8px', marginBottom: 8 }}>
               {error}
             </div>
           )}
 
           {loading ? (
-            <div style={{ fontSize: 12, color: '#8a8f98', marginTop: 20 }}>读取共享编码…</div>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 20 }}>读取共享编码…</div>
           ) : (
 <TranscriptList
               sentences={sentences}
@@ -621,8 +621,8 @@ export default function GroupCodingPanel({
                 setTab('reading')
               }}
               rowStyle={(_s, active) => ({
-                background: active ? '#eef4ff' : 'transparent',
-                borderLeft: active ? '3px solid #4285f4' : '3px solid transparent',
+                background: active ? 'var(--primary-soft)' : 'transparent',
+                borderLeft: active ? '3px solid var(--primary)' : '3px solid transparent',
               })}
               renderBody={(s) => {
                 const list = mine.filter((c) => c.spans.some((sp) => sp.sentence_id === s.id))
@@ -630,7 +630,7 @@ export default function GroupCodingPanel({
                   sentence={s}
                   order={speakerOrder}
                   textAttrs={{ 'data-sentence-id': s.id }}
-                  tail={list.length > 0 ? <span style={{ fontSize: 10, color: '#8a8f98', alignSelf: 'flex-start' }}>{list.length} 码</span> : undefined}
+                  tail={list.length > 0 ? <span style={{ fontSize: 10, color: 'var(--text-muted)', alignSelf: 'flex-start' }}>{list.length} 码</span> : undefined}
                 >{renderText(s)}</SentenceLine>
               }}
               renderGutter={(s) => {
@@ -643,7 +643,7 @@ export default function GroupCodingPanel({
 
         <aside
           style={{
-            width: 280, flexShrink: 0, borderLeft: '1px solid #eee', paddingLeft: 12,
+            width: 280, flexShrink: 0, borderLeft: '1px solid var(--surface-sunken)', paddingLeft: 12,
             display: 'flex', flexDirection: 'column', minHeight: 0,
           }}
         >
@@ -681,7 +681,7 @@ export default function GroupCodingPanel({
                             else attachNew(codeQuery)
                           }
                         }}
-                        style={{ width: '100%', fontSize: 13, padding: '6px 9px', border: '1px solid #d5dae2', borderRadius: 6, boxSizing: 'border-box' }}
+                        style={{ width: '100%', fontSize: 13, padding: '6px 9px', border: '1px solid var(--line-strong)', borderRadius: 6, boxSizing: 'border-box' }}
                       />
                       <div className="coding-suggest">
                         {suggestions.map((code) => (
@@ -778,7 +778,7 @@ export default function GroupCodingPanel({
                           createTopCode()
                         }
                       }}
-                      style={{ flex: 1, minWidth: 0, fontSize: 12, padding: '5px 8px', border: '1px solid #d5dae2', borderRadius: 6 }}
+                      style={{ flex: 1, minWidth: 0, fontSize: 12, padding: '5px 8px', border: '1px solid var(--line-strong)', borderRadius: 6 }}
                     />
                     <button type="button" className="coding-primary-btn" onClick={createTopCode}>添加</button>
                   </div>
@@ -844,7 +844,7 @@ export default function GroupCodingPanel({
                       placeholder="这个码的定义 / 纳入与排除标准…"
                       onChange={(e) => updateCode(activeCode.id, { definition: e.target.value })}
                       onBlur={() => editable && persist(codes, codings)}
-                      style={{ width: '100%', boxSizing: 'border-box', minHeight: 54, fontSize: 12, lineHeight: 1.6, padding: '5px 8px', border: '1px solid #e3e6ea', borderRadius: 6, resize: 'vertical' }}
+                      style={{ width: '100%', boxSizing: 'border-box', minHeight: 54, fontSize: 12, lineHeight: 1.6, padding: '5px 8px', border: '1px solid var(--line)', borderRadius: 6, resize: 'vertical' }}
                     />
                     {editable && (
                       <>
@@ -936,11 +936,11 @@ export default function GroupCodingPanel({
                         : p.status === 'rejected' ? '已驳回'
                           : p.status === 'expired' ? '已过期' : '待审批'
                     return (
-                      <div key={p.id} style={{ border: '1px solid #e3e6ea', borderRadius: 6, padding: '7px 8px', background: '#fff' }}>
+                      <div key={p.id} style={{ border: '1px solid var(--line)', borderRadius: 6, padding: '7px 8px', background: 'var(--surface)' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
-                          <b style={{ color: '#3b4250' }}>{p.kind === 'create' ? '新建' : '修改'}</b>
-                          <span style={{ color: '#8a8f98' }}>{p.by || '成员'} · {new Date(p.created_at).toLocaleDateString()}</span>
-                          <span style={{ marginLeft: 'auto', color: p.status === 'pending' ? '#8a5a00' : '#5f5e5a' }}>{label}</span>
+                          <b style={{ color: 'var(--text)' }}>{p.kind === 'create' ? '新建' : '修改'}</b>
+                          <span style={{ color: 'var(--text-muted)' }}>{p.by || '成员'} · {new Date(p.created_at).toLocaleDateString()}</span>
+                          <span style={{ marginLeft: 'auto', color: p.status === 'pending' ? 'var(--warning)' : 'var(--text-secondary)' }}>{label}</span>
                         </div>
                         <div className="coding-hint" style={{ marginTop: 3 }}>
                           {p.name} · {p.codes.length} 个码 · 同意 {approved}/{p.required.length}

@@ -71,7 +71,7 @@ function downloadFile(f: BootstrapFile): void {
 }
 
 const cardStyle = {
-  border: '1px solid #e0e0e0',
+  border: '1px solid var(--line-faint)',
   borderRadius: 10,
   padding: '16px 20px',
   maxWidth: 560,
@@ -92,9 +92,9 @@ const pageStyle = {
 const detailsStyle = {
   marginTop: 10,
   fontSize: 12,
-  color: '#666',
-  background: '#f8fafc',
-  border: '1px solid #e8ebf0',
+  color: 'var(--text-secondary)',
+  background: 'var(--info-soft)',
+  border: '1px solid var(--line)',
   borderRadius: 8,
   padding: '8px 10px',
 }
@@ -155,9 +155,9 @@ export default function BootstrapGuide({ onRetry, onClose }: { onRetry: () => vo
           height: '100vh',
           alignItems: 'center',
           justifyContent: 'center',
-          color: '#8a8f98',
+          color: 'var(--text-muted)',
           fontSize: 14,
-          background: '#f6f7f9',
+          background: 'var(--info-soft)',
         }}
       >
         正在检查本机安装状态…
@@ -176,14 +176,14 @@ export default function BootstrapGuide({ onRetry, onClose }: { onRetry: () => vo
         )}
         <header style={{ textAlign: 'center' }}>
           <h1 style={{ margin: 0, fontSize: 22 }}>listen_writing</h1>
-          <p style={{ margin: '8px 0 0', fontSize: 14, color: '#555' }}>
+          <p style={{ margin: '8px 0 0', fontSize: 14, color: 'var(--text-secondary)' }}>
             本机已经安装过，不需要再准备启动文件。
           </p>
         </header>
 
         <section style={cardStyle}>
           <h2 style={{ fontSize: 15, margin: '0 0 8px' }}>已安装 · 正在等待本地后端</h2>
-          <p style={{ fontSize: 13, color: '#666', margin: '0 0 10px', lineHeight: 1.7 }}>
+          <p style={{ fontSize: 13, color: 'var(--text-secondary)', margin: '0 0 10px', lineHeight: 1.7 }}>
             启动文件已写入{dirName ? <>「<strong>{dirName}</strong>」</> : '本机'}。双击桌面图标「Listen Writing」
             或开机自启会在后台拉起后端；本页每 2 秒自动重连，连上后直接进入工作台，
             <strong>不需要再选文件夹、也不需要重新写入</strong>。
@@ -191,14 +191,14 @@ export default function BootstrapGuide({ onRetry, onClose }: { onRetry: () => vo
           <button onClick={onRetry} style={{ fontSize: 14, padding: '8px 16px' }}>
             立即重连
           </button>
-          <p style={{ fontSize: 12, color: '#999', margin: '10px 0 0', lineHeight: 1.7 }}>
+          <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '10px 0 0', lineHeight: 1.7 }}>
             一直连不上？确认启动窗口里出现了 <code>http://127.0.0.1:7850</code>；
             窗口被关掉的话，双击桌面「Listen Writing」图标即可重新拉起。
           </p>
         </section>
 
         <details style={detailsStyle}>
-          <summary style={{ cursor: 'pointer', color: '#245c9c' }}>需要重新写入启动文件 / 换一个文件夹？</summary>
+          <summary style={{ cursor: 'pointer', color: 'var(--primary)' }}>需要重新写入启动文件 / 换一个文件夹？</summary>
           <div style={{ marginTop: 8, lineHeight: 1.7 }}>
             <p style={{ margin: '0 0 10px' }}>
               只在文件夹被删掉、换电脑搬目录、或启动器提示需要重新写入时才需要。
@@ -213,9 +213,9 @@ export default function BootstrapGuide({ onRetry, onClose }: { onRetry: () => vo
                     : '重新选择文件夹并写入启动文件'}
               </button>
             )}
-            {pick === 'error' && <p style={{ fontSize: 13, color: '#b00020', margin: '8px 0 0' }}>写入失败：{pickError}</p>}
+            {pick === 'error' && <p style={{ fontSize: 13, color: 'var(--danger)', margin: '8px 0 0' }}>写入失败：{pickError}</p>}
             {pick === 'unsupported' && (
-              <p style={{ fontSize: 13, color: '#666', margin: 0 }}>
+              <p style={{ fontSize: 13, color: 'var(--text-secondary)', margin: 0 }}>
                 当前浏览器不支持一键写入，请换用 Chrome / Edge。
               </p>
             )}
@@ -235,7 +235,7 @@ export default function BootstrapGuide({ onRetry, onClose }: { onRetry: () => vo
       )}
       <header style={{ textAlign: 'center' }}>
         <h1 style={{ margin: 0, fontSize: 22 }}>listen_writing</h1>
-        <p style={{ margin: '8px 0 0', fontSize: 14, color: '#555' }}>
+        <p style={{ margin: '8px 0 0', fontSize: 14, color: 'var(--text-secondary)' }}>
           转写由你电脑上的本地后端完成，录音不出本机。第一次使用，按下面三步准备（首次会自动下载本机配置允许的全部档位与组件，约 12–20GB，之后双击即用；不需要你之后手动安装组件，也不需要开代理）。
         </p>
       </header>
@@ -243,7 +243,7 @@ export default function BootstrapGuide({ onRetry, onClose }: { onRetry: () => vo
       {/* 第 1 步 */}
       <section style={cardStyle}>
         <h2 style={{ fontSize: 15, margin: '0 0 8px' }}>第 1 步 · 把启动文件放进电脑（点按钮）</h2>
-        <p style={{ fontSize: 13, color: '#666', margin: '0 0 10px' }}>
+        <p style={{ fontSize: 13, color: 'var(--text-secondary)', margin: '0 0 10px' }}>
           点击后选一个<strong>新建的空文件夹</strong>（比如「listen_writing」），启动文件会自动写进去。这一步只做一次。
         </p>
         {pick !== 'unsupported' && (
@@ -251,9 +251,9 @@ export default function BootstrapGuide({ onRetry, onClose }: { onRetry: () => vo
             {pick === 'writing' ? '写入中…' : pick === 'done' ? `已写入 ${written}/${BOOTSTRAP_FILES.length} 个文件（可重新写入）` : '选择文件夹并写入启动文件'}
           </button>
         )}
-        {pick === 'error' && <p style={{ fontSize: 13, color: '#b00020', margin: '8px 0 0' }}>写入失败：{pickError}</p>}
+        {pick === 'error' && <p style={{ fontSize: 13, color: 'var(--danger)', margin: '8px 0 0' }}>写入失败：{pickError}</p>}
         {pick === 'unsupported' && (
-          <div style={{ fontSize: 13, color: '#666' }}>
+          <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
             <p style={{ margin: '0 0 8px' }}>当前浏览器不支持一键写入，请逐个下载下面 {BOOTSTRAP_FILES.length} 个文件，放进同一个空文件夹：</p>
             <ul className="scroll-hidden" style={{ listStyle: 'none', margin: 0, padding: 0, maxHeight: 200, overflowY: 'auto' }}>
               {BOOTSTRAP_FILES.map((f) => (
@@ -271,27 +271,27 @@ export default function BootstrapGuide({ onRetry, onClose }: { onRetry: () => vo
       <section style={cardStyle}>
         <h2 style={{ fontSize: 15, margin: '0 0 8px' }}>第 2 步 · 运行启动器</h2>
         {isWindows() ? (
-          <p style={{ fontSize: 13, color: '#666', margin: 0 }}>
+          <p style={{ fontSize: 13, color: 'var(--text-secondary)', margin: 0 }}>
             打开刚选的文件夹，<strong>双击 start-windows.bat</strong>。首次会自动准备运行环境，并一次性下载本机配置允许的全部转写/AI 档位、向量模型与 PDF 转换组件（共约 12–20GB），请保持黑窗口开启。如果弹出「是否允许此应用更改设备」的窗口（安装微软运行库），点「是」。下载优先走国内镜像，不需要你开代理。<strong>成功启动后会在桌面创建带应用图标的「Listen Writing」快捷方式，并加入开机启动</strong>：以后双击桌面图标就会同时启动后端并打开工作台页面（后端也会在开机时静默启动）。
           </p>
         ) : isMac() ? (
-          <p style={{ fontSize: 13, color: '#666', margin: 0 }}>
+          <p style={{ fontSize: 13, color: 'var(--text-secondary)', margin: 0 }}>
             打开「终端」，输入 <code>bash&nbsp;</code>（bash 加一个空格），把文件夹里的 <strong>start-mac.command</strong> 拖进终端窗口，按回车。首次会自动准备运行环境，并一次性下载本机配置允许的全部档位与 PDF 转换组件（共约 12–20GB），请保持窗口开启。
           </p>
         ) : (
-          <p style={{ fontSize: 13, color: '#666', margin: 0 }}>
+          <p style={{ fontSize: 13, color: 'var(--text-secondary)', margin: 0 }}>
             在文件夹里打开终端，运行 <code>bash start.sh</code>。首次会自动准备运行环境，并一次性下载本机配置允许的全部档位与 PDF 转换组件（共约 12–20GB），请保持窗口开启。
           </p>
         )}
-        <details style={{ marginTop: 8, fontSize: 12, color: '#888' }}>
+        <details style={{ marginTop: 8, fontSize: 12, color: 'var(--text-muted)' }}>
           <summary>其他系统怎么启动？</summary>
           <p style={{ margin: '6px 0 0' }}>Windows：双击 start-windows.bat</p>
           <p style={{ margin: '4px 0 0' }}>macOS：终端里 bash + 拖入 start-mac.command</p>
           <p style={{ margin: '4px 0 0' }}>Linux：bash start.sh</p>
         </details>
 
-        <details style={{ marginTop: 10, fontSize: 12, color: '#666', background: '#fdf5f5', border: '1px solid #f0d6d6', borderRadius: 8, padding: '8px 10px' }}>
-          <summary style={{ cursor: 'pointer', color: '#b00020' }}>Windows 提示「无法验证发布者 / 已阻止此应用」？</summary>
+        <details style={{ marginTop: 10, fontSize: 12, color: 'var(--text-secondary)', background: 'var(--danger)', border: '1px solid var(--danger-line)', borderRadius: 8, padding: '8px 10px' }}>
+          <summary style={{ cursor: 'pointer', color: 'var(--danger)' }}>Windows 提示「无法验证发布者 / 已阻止此应用」？</summary>
           <div style={{ marginTop: 8, lineHeight: 1.7 }}>
             <p style={{ margin: '0 0 6px' }}>这是因为下载的脚本没有代码签名，被 Windows 标记为「来自网络」；不是文件损坏，也不是配置错误。</p>
             <p style={{ margin: '0 0 6px' }}><strong>方法一（最快）：</strong>右键 <code>start-windows.bat</code> →「属性」→ 勾选「解除锁定」→ 确定，再双击。</p>
@@ -301,8 +301,8 @@ export default function BootstrapGuide({ onRetry, onClose }: { onRetry: () => vo
           </div>
         </details>
 
-        <details style={{ marginTop: 10, fontSize: 12, color: '#666', background: '#f8fafc', border: '1px solid #e8ebf0', borderRadius: 8, padding: '8px 10px' }}>
-          <summary style={{ cursor: 'pointer', color: '#245c9c' }}>如何卸载？可以保留数据，也可以彻底无痕卸载</summary>
+        <details style={{ marginTop: 10, fontSize: 12, color: 'var(--text-secondary)', background: 'var(--info-soft)', border: '1px solid var(--line)', borderRadius: 8, padding: '8px 10px' }}>
+          <summary style={{ cursor: 'pointer', color: 'var(--primary)' }}>如何卸载？可以保留数据，也可以彻底无痕卸载</summary>
           <div style={{ marginTop: 8, lineHeight: 1.7 }}>
             <p style={{ margin: '0 0 6px' }}>程序、运行时、模型和 data 全部在启动器这一个文件夹里；pip / HuggingFace / MinerU 缓存也在这个文件夹里，不会散落在系统目录。</p>
             {isWindows() ? (
@@ -318,8 +318,8 @@ export default function BootstrapGuide({ onRetry, onClose }: { onRetry: () => vo
           </div>
         </details>
 
-        <details style={{ marginTop: 10, fontSize: 12, color: '#666', background: '#f8fafc', border: '1px solid #e8ebf0', borderRadius: 8, padding: '8px 10px' }}>
-          <summary style={{ cursor: 'pointer', color: '#245c9c' }}>不想每次都去文件夹里找启动器？让它更好打开</summary>
+        <details style={{ marginTop: 10, fontSize: 12, color: 'var(--text-secondary)', background: 'var(--info-soft)', border: '1px solid var(--line)', borderRadius: 8, padding: '8px 10px' }}>
+          <summary style={{ cursor: 'pointer', color: 'var(--primary)' }}>不想每次都去文件夹里找启动器？让它更好打开</summary>
           <div style={{ marginTop: 8, lineHeight: 1.7 }}>
             {isWindows() && (
               <>
@@ -341,7 +341,7 @@ export default function BootstrapGuide({ onRetry, onClose }: { onRetry: () => vo
               <>
                 <p style={{ margin: '0 0 6px' }}><strong>Linux · 建一个桌面启动器：</strong></p>
                 <p style={{ margin: '0 0 6px' }}>在桌面新建一个 <code>listen-writing.desktop</code> 文件，内容如下，然后右键设为「允许启动」：</p>
-                <pre style={{ margin: '0 0 6px', padding: 8, background: '#fff', border: '1px solid #e8ebf0', borderRadius: 6, overflowX: 'auto', fontSize: 11 }}>
+                <pre style={{ margin: '0 0 6px', padding: 8, background: 'var(--surface)', border: '1px solid var(--line)', borderRadius: 6, overflowX: 'auto', fontSize: 11 }}>
 {`[Desktop Entry]
 Type=Application
 Name=Listen Writing
@@ -352,13 +352,13 @@ Terminal=true`}
             )}
           </div>
         </details>
-        <p style={{ fontSize: 12, color: '#999', margin: '8px 0 0' }}>不需要自己安装 Python：启动器会自动准备好所需的全部运行组件（主指令：{primaryCmd}）。</p>
+        <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '8px 0 0' }}>不需要自己安装 Python：启动器会自动准备好所需的全部运行组件（主指令：{primaryCmd}）。</p>
       </section>
 
       {/* 第 3 步 */}
       <section style={cardStyle}>
         <h2 style={{ fontSize: 15, margin: '0 0 8px' }}>第 3 步 · 等窗口显示监听地址，然后回到这里</h2>
-        <p style={{ fontSize: 13, color: '#666', margin: '0 0 10px' }}>
+        <p style={{ fontSize: 13, color: 'var(--text-secondary)', margin: '0 0 10px' }}>
           启动窗口出现 <code>http://127.0.0.1:7850</code> 后，本页会在几秒内自动连上；也可以立刻点下面按钮。
         </p>
         <button onClick={onRetry} style={{ fontSize: 14, padding: '8px 16px' }}>

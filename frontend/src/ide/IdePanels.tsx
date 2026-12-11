@@ -118,17 +118,17 @@ export function EvidencePanel({ data, onJump }: { data: IdeData; onJump?: (recor
   return (
     <div>
       {entries.length === 0 ? (
-        <div style={{ fontSize: 12, color: '#9aa0a6', paddingTop: 16, textAlign: 'center' }}>点矩阵单元格查看证据</div>
+        <div style={{ fontSize: 12, color: 'var(--text-muted)', paddingTop: 16, textAlign: 'center' }}>点矩阵单元格查看证据</div>
       ) : entries.map((c) => {
         const sid = c.spans[0]?.sentence_id
         const rec = data.recordingOf(c.document_id)
         const code = data.codeById(c.code_id)
         return (
-          <div key={c.id} style={{ border: '1px solid #e8ebf0', borderRadius: 8, padding: 8, marginBottom: 6 }}>
+          <div key={c.id} style={{ border: '1px solid var(--line)', borderRadius: 8, padding: 8, marginBottom: 6 }}>
             {code && <CodeChip code={code} />}
             <div style={{ fontSize: 12, lineHeight: 1.6, marginTop: 4 }}>{c.quote}</div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
-              <span style={{ fontSize: 10, color: '#8a8f98', flex: 1 }}>{data.docTitle(c.document_id)} · {fmtTime(data.sentenceTime.get(c.spans[0]?.sentence_id ?? '') ?? 0)}</span>
+              <span style={{ fontSize: 10, color: 'var(--text-muted)', flex: 1 }}>{data.docTitle(c.document_id)} · {fmtTime(data.sentenceTime.get(c.spans[0]?.sentence_id ?? '') ?? 0)}</span>
               {sid && rec && onJump && <button onClick={() => onJump(rec, sid)} style={{ fontSize: 10, padding: '1px 6px' }}>跳转</button>}
             </div>
           </div>
@@ -154,12 +154,12 @@ export function FrameworkMatrixPanel({ data, onJump }: { data: IdeData; onJump?:
                   <td key={code.id} style={{ minWidth: 160, verticalAlign: 'top' }}>
                     {hit ? (
                       <button type="button" onClick={() => { const sid = hit.entry.spans[0]?.sentence_id; const rec = data.recordingOf(hit.entry.document_id); if (sid && rec && onJump) onJump(rec, sid) }}
-                        style={{ display: 'block', textAlign: 'left', width: '100%', background: 'transparent', border: 0, padding: 2, cursor: 'pointer', fontSize: 11, lineHeight: 1.5, color: '#3b4250' }}
+                        style={{ display: 'block', textAlign: 'left', width: '100%', background: 'transparent', border: 0, padding: 2, cursor: 'pointer', fontSize: 11, lineHeight: 1.5, color: 'var(--text)' }}
                         title={`点开跳到原文（该格共 ${hit.count} 条）`}>
                         {hit.entry.quote.slice(0, 60)}{hit.entry.quote.length > 60 ? '…' : ''}
-                        {hit.count > 1 && <span style={{ color: '#8a8f98' }}> ＋{hit.count - 1}</span>}
+                        {hit.count > 1 && <span style={{ color: 'var(--text-muted)' }}> ＋{hit.count - 1}</span>}
                       </button>
-                    ) : <span style={{ color: '#d0d4da', fontSize: 11 }}>—</span>}
+                    ) : <span style={{ color: 'var(--line)', fontSize: 11 }}>—</span>}
                   </td>
                 )
               })}
@@ -181,7 +181,7 @@ export function SearchPanel({ data, onJump }: { data: IdeData; onJump?: (recordi
     <div>
       <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 8 }}>
         <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜编码引文里的词或短语"
-          style={{ flex: 1, minWidth: 120, fontSize: 12, padding: '5px 8px', border: '1px solid #d5dae2', borderRadius: 6 }} />
+          style={{ flex: 1, minWidth: 120, fontSize: 12, padding: '5px 8px', border: '1px solid var(--line-strong)', borderRadius: 6 }} />
         <select value={codeFilter} onChange={(e) => setCodeFilter(e.target.value)} style={{ fontSize: 12, padding: 4, borderRadius: 6 }}>
           <option value="">全部码</option>
           {data.codes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -224,12 +224,12 @@ export function TextPanel({ data }: { data: IdeData }) {
         const active = selection.sentenceId === s.id
         return (
           <div key={s.id} onClick={() => setSelection({ sentenceId: s.id, documentId: data.currentDocId })}
-            style={{ fontSize: 13, lineHeight: 1.8, padding: '6px 8px', borderRadius: 6, cursor: 'pointer', background: active ? '#eef4ff' : 'transparent', marginBottom: 2 }}>
-            <span style={{ fontSize: 10, color: '#8a8f98', marginRight: 8 }}>{fmtTime(s.start_ms)}</span>{s.text}
+            style={{ fontSize: 13, lineHeight: 1.8, padding: '6px 8px', borderRadius: 6, cursor: 'pointer', background: active ? 'var(--primary-soft)' : 'transparent', marginBottom: 2 }}>
+            <span style={{ fontSize: 10, color: 'var(--text-muted)', marginRight: 8 }}>{fmtTime(s.start_ms)}</span>{s.text}
           </div>
         )
       })}
-      {data.sentences.length === 0 && <div style={{ fontSize: 12, color: '#9aa0a6' }}>当前没有转写正文</div>}
+      {data.sentences.length === 0 && <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>当前没有转写正文</div>}
     </div>
   )
 }
@@ -278,14 +278,14 @@ export function CasePropsPanel({ data, edit }: { data: IdeData; edit?: CaseProps
             <button onClick={() => { setDraft(edit.attributeSets.map((s) => ({ ...s, fields: [...s.fields] }))); setManage((v) => !v) }} style={{ fontSize: 11, padding: '3px 8px', borderRadius: 6 }}>管理属性集</button>
           </div>
           {manage && (
-            <div style={{ border: '1px solid #e8ebf0', borderRadius: 8, padding: 8, marginBottom: 10 }}>
+            <div style={{ border: '1px solid var(--line)', borderRadius: 8, padding: 8, marginBottom: 10 }}>
               {draft.map((s, si) => (
-                <div key={si} style={{ borderBottom: '1px solid #f0f2f5', paddingBottom: 6, marginBottom: 6 }}>
+                <div key={si} style={{ borderBottom: '1px solid var(--line-faint)', paddingBottom: 6, marginBottom: 6 }}>
                   <div style={{ display: 'flex', gap: 6, marginBottom: 4 }}>
-                    <input value={s.name} onChange={(e) => setDraft((d) => d.map((x, i) => i === si ? { ...x, name: e.target.value } : x))} placeholder="属性集名" style={{ fontSize: 11, flex: 1, padding: '3px 6px', borderRadius: 5, border: '1px solid #d5dae2' }} />
+                    <input value={s.name} onChange={(e) => setDraft((d) => d.map((x, i) => i === si ? { ...x, name: e.target.value } : x))} placeholder="属性集名" style={{ fontSize: 11, flex: 1, padding: '3px 6px', borderRadius: 5, border: '1px solid var(--line-strong)' }} />
                     <button onClick={() => setDraft((d) => d.filter((_, i) => i !== si))} style={{ fontSize: 11 }}>×</button>
                   </div>
-                  <input value={s.fields.join(', ')} onChange={(e) => setDraft((d) => d.map((x, i) => i === si ? { ...x, fields: e.target.value.split(',').map((f) => f.trim()).filter(Boolean) } : x))} placeholder="字段，用逗号分隔" style={{ fontSize: 11, width: '100%', boxSizing: 'border-box', padding: '3px 6px', borderRadius: 5, border: '1px solid #d5dae2' }} />
+                  <input value={s.fields.join(', ')} onChange={(e) => setDraft((d) => d.map((x, i) => i === si ? { ...x, fields: e.target.value.split(',').map((f) => f.trim()).filter(Boolean) } : x))} placeholder="字段，用逗号分隔" style={{ fontSize: 11, width: '100%', boxSizing: 'border-box', padding: '3px 6px', borderRadius: 5, border: '1px solid var(--line-strong)' }} />
                 </div>
               ))}
               <div style={{ display: 'flex', gap: 6 }}>
@@ -296,10 +296,10 @@ export function CasePropsPanel({ data, edit }: { data: IdeData; edit?: CaseProps
             </div>
           )}
           {attrs.map((a) => (
-            <div key={a.id} style={{ display: 'flex', gap: 6, padding: '4px 0', borderBottom: '1px solid #f0f2f5', alignItems: 'center' }}>
-              <input value={a.label} onChange={(e) => patchAttr(a.id, { label: e.target.value })} placeholder="字段名" style={{ fontSize: 11, width: 84, padding: '3px 5px', borderRadius: 5, border: '1px solid #e8ebf0' }} />
-              <input value={a.value} onChange={(e) => patchAttr(a.id, { value: e.target.value })} placeholder="值" style={{ fontSize: 11, flex: 1, minWidth: 0, padding: '3px 5px', borderRadius: 5, border: '1px solid #e8ebf0' }} />
-              <button onClick={() => removeAttr(a.id)} style={{ fontSize: 11, color: '#b00020', border: 'none', background: 'transparent', cursor: 'pointer' }}>×</button>
+            <div key={a.id} style={{ display: 'flex', gap: 6, padding: '4px 0', borderBottom: '1px solid var(--line-faint)', alignItems: 'center' }}>
+              <input value={a.label} onChange={(e) => patchAttr(a.id, { label: e.target.value })} placeholder="字段名" style={{ fontSize: 11, width: 84, padding: '3px 5px', borderRadius: 5, border: '1px solid var(--line)' }} />
+              <input value={a.value} onChange={(e) => patchAttr(a.id, { value: e.target.value })} placeholder="值" style={{ fontSize: 11, flex: 1, minWidth: 0, padding: '3px 5px', borderRadius: 5, border: '1px solid var(--line)' }} />
+              <button onClick={() => removeAttr(a.id)} style={{ fontSize: 11, color: 'var(--danger)', border: 'none', background: 'transparent', cursor: 'pointer' }}>×</button>
             </div>
           ))}
           <button onClick={addAttr} style={{ fontSize: 11, marginTop: 8, padding: '2px 8px', borderRadius: 6 }}>＋ 自定义字段</button>
@@ -307,12 +307,12 @@ export function CasePropsPanel({ data, edit }: { data: IdeData; edit?: CaseProps
       ) : (
         <>
           {data.attributes.map((label) => (
-            <div key={label} style={{ display: 'flex', gap: 8, padding: '5px 0', borderBottom: '1px solid #f0f2f5', fontSize: 12 }}>
-              <span style={{ color: '#8a8f98', width: 100, flexShrink: 0 }}>{label}</span>
+            <div key={label} style={{ display: 'flex', gap: 8, padding: '5px 0', borderBottom: '1px solid var(--line-faint)', fontSize: 12 }}>
+              <span style={{ color: 'var(--text-muted)', width: 100, flexShrink: 0 }}>{label}</span>
               <span>{docId ? data.caseValue(docId, label) || '—' : '—'}</span>
             </div>
           ))}
-          {data.attributes.length === 0 && <div style={{ fontSize: 12, color: '#9aa0a6' }}>该项目还没有条目属性</div>}
+          {data.attributes.length === 0 && <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>该项目还没有条目属性</div>}
         </>
       )}
     </div>
@@ -329,21 +329,21 @@ export function CodingListPanel({ data }: { data: IdeData }) {
         const code = data.codeById(c.code_id)
         return (
           <div key={c.id} onClick={() => setSelection({ codeId: c.code_id })}
-            style={{ padding: 8, border: '1px solid #e8ebf0', borderRadius: 8, marginBottom: 6, cursor: 'pointer', background: selection.codeId === c.code_id ? '#eef4ff' : '#fff' }}>
+            style={{ padding: 8, border: '1px solid var(--line)', borderRadius: 8, marginBottom: 6, cursor: 'pointer', background: selection.codeId === c.code_id ? 'var(--primary-soft)' : 'var(--surface)' }}>
             {code && <CodeChip code={code} />}
             <div style={{ fontSize: 12, lineHeight: 1.6, marginTop: 4 }}>{c.quote}</div>
           </div>
         )
       })}
-      {list.length === 0 && <div style={{ fontSize: 12, color: '#9aa0a6' }}>当前条目还没有编码</div>}
+      {list.length === 0 && <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>当前条目还没有编码</div>}
     </div>
   )
 }
 
 /** AI 助手 / 产物：后端能力尚未接入，给真实空态，不造假。 */
 export function AiPanel() {
-  return <div style={{ fontSize: 12, color: '#9aa0a6', paddingTop: 16, textAlign: 'center' }}>AI 助手尚未接入</div>
+  return <div style={{ fontSize: 12, color: 'var(--text-muted)', paddingTop: 16, textAlign: 'center' }}>AI 助手尚未接入</div>
 }
 export function ArtifactsPanel() {
-  return <div style={{ fontSize: 12, color: '#9aa0a6', paddingTop: 16, textAlign: 'center' }}>产物留档尚未接入</div>
+  return <div style={{ fontSize: 12, color: 'var(--text-muted)', paddingTop: 16, textAlign: 'center' }}>产物留档尚未接入</div>
 }

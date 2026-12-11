@@ -74,9 +74,9 @@ export function CodeChip({
     fontSize: 12,
     lineHeight: '18px',
     borderRadius: 6,
-    border: `1px solid ${active ? code.color : '#e3e6ea'}`,
-    background: active ? hexToRgba(code.color, 0.12) : '#fff',
-    color: active ? code.color : '#3b4250',
+    border: `1px solid ${active ? code.color : 'var(--line)'}`,
+    background: active ? hexToRgba(code.color, 0.12) : 'var(--surface)',
+    color: active ? code.color : 'var(--text)',
     cursor: onClick ? 'pointer' : 'default',
     whiteSpace: 'nowrap',
   }
@@ -84,7 +84,7 @@ export function CodeChip({
     <span style={style} onClick={onClick} title={title || code.definition || code.name}>
       <span style={{ width: 7, height: 7, borderRadius: 4, background: code.color, flexShrink: 0 }} />
       {code.name}
-      {count != null && <span style={{ color: '#8a8f98', fontSize: 11 }}>{count}</span>}
+      {count != null && <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>{count}</span>}
       {onRemove && (
         <button
           type="button"
@@ -93,7 +93,7 @@ export function CodeChip({
             onRemove()
           }}
           title="移除这条编码"
-          style={{ border: 0, background: 'transparent', padding: 0, color: '#8a8f98', cursor: 'pointer', lineHeight: 1 }}
+          style={{ border: 0, background: 'transparent', padding: 0, color: 'var(--text-muted)', cursor: 'pointer', lineHeight: 1 }}
         >
           ×
         </button>

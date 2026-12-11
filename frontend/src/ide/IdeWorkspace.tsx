@@ -55,17 +55,17 @@ export default function IdeWorkspace({ panels }: { panels: PanelDef[] }) {
   function Slot({ which, activeKey }: { which: 'mid' | 'right'; activeKey: string }) {
     const active = panels.find((p) => p.key === activeKey) ?? panels[0]
     return (
-      <div style={{ position: 'relative', minWidth: 0, minHeight: 0, height: '100%', display: 'flex', flexDirection: 'column', border: '1px solid #e8ebf0', borderRadius: 12, background: '#fff', padding: 14, boxSizing: 'border-box', overflow: 'hidden' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, paddingBottom: 8, borderBottom: '1px solid #eef0f2', flexShrink: 0 }}>
+      <div style={{ position: 'relative', minWidth: 0, minHeight: 0, height: '100%', display: 'flex', flexDirection: 'column', border: '1px solid var(--line)', borderRadius: 12, background: 'var(--surface)', padding: 14, boxSizing: 'border-box', overflow: 'hidden' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, paddingBottom: 8, borderBottom: '1px solid var(--line-faint)', flexShrink: 0 }}>
           <span style={{ fontSize: 12, fontWeight: 600, flex: 1 }}>{active?.label ?? '空'}</span>
           <button onClick={() => setMenu((m) => (m === which ? null : which))} title="切换功能"
-            style={{ fontSize: 11, padding: '2px 8px', borderRadius: 6, border: '1px solid #e3e6ea', background: '#fff', color: '#5b6472', cursor: 'pointer' }}>切换 ▾</button>
+            style={{ fontSize: 11, padding: '2px 8px', borderRadius: 6, border: '1px solid var(--line)', background: 'var(--surface)', color: 'var(--text-secondary)', cursor: 'pointer' }}>切换 ▾</button>
           {menu === which && (
-            <div style={{ position: 'absolute', top: 34, right: 14, zIndex: 10, minWidth: 132, background: '#fff', border: '1px solid #e3e6ea', borderRadius: 8, padding: 4, boxShadow: '0 4px 16px rgba(0,0,0,.08)' }}>
+            <div style={{ position: 'absolute', top: 34, right: 14, zIndex: 10, minWidth: 132, background: 'var(--surface)', border: '1px solid var(--line)', borderRadius: 8, padding: 4, boxShadow: '0 4px 16px rgba(0,0,0,.08)' }}>
               {panels.map((p) => (
                 <button key={p.key}
                   onClick={() => { (which === 'mid' ? setMidKey : setRightKey)(p.key); setMenu(null) }}
-                  style={{ display: 'block', width: '100%', textAlign: 'left', border: 'none', borderRadius: 5, padding: '5px 8px', fontSize: 12, background: p.key === activeKey ? '#eef4ff' : 'transparent', color: p.key === activeKey ? '#245c9c' : '#3b4250', cursor: 'pointer' }}>
+                  style={{ display: 'block', width: '100%', textAlign: 'left', border: 'none', borderRadius: 5, padding: '5px 8px', fontSize: 12, background: p.key === activeKey ? 'var(--primary-soft)' : 'transparent', color: p.key === activeKey ? 'var(--primary)' : 'var(--text)', cursor: 'pointer' }}>
                   {p.label}
                 </button>
               ))}
@@ -86,7 +86,7 @@ export default function IdeWorkspace({ panels }: { panels: PanelDef[] }) {
           <div role="separator"
             onMouseDown={(e) => { e.preventDefault(); setDragging(true); startX.current = e.clientX; startFr.current = rightFr; document.body.style.cursor = 'col-resize'; document.body.style.userSelect = 'none' }}
             style={{ position: 'absolute', left: -7, top: 0, bottom: 0, width: 14, cursor: 'col-resize', zIndex: 8, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <span style={{ width: 3, height: 28, borderRadius: 2, background: dragging ? '#8ab4f8' : '#c9d2dd' }} />
+            <span style={{ width: 3, height: 28, borderRadius: 2, background: dragging ? 'var(--primary-line)' : 'var(--info-line)' }} />
           </div>
         </div>
       </div>

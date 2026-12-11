@@ -65,7 +65,7 @@ export function TranscriptList({
   emptyText?: string
 }) {
   if (sentences.length === 0) {
-    return <div style={{ fontSize: 13, color: '#aaa', padding: 16, textAlign: 'center' }}>{emptyText ?? '还没有句子。'}</div>
+    return <div style={{ fontSize: 13, color: 'var(--text-faint)', padding: 16, textAlign: 'center' }}>{emptyText ?? '还没有句子。'}</div>
   }
   return (
     <ul ref={listRef} onMouseUp={onMouseUp} className="scroll-hidden" style={{ listStyle: 'none', margin: 0, padding: 0, overflowY: 'auto', flex: 1, minWidth: 0, minHeight: 0 }}>
@@ -91,7 +91,7 @@ export function TranscriptList({
                 onClick={(e) => e.stopPropagation()}
                 style={{
                   flexShrink: 0, fontSize: 12, lineHeight: 1.2, padding: '3px 8px',
-                  alignSelf: 'flex-start', color: '#1d4ed8', background: '#eef4ff',
+                  alignSelf: 'flex-start', color: 'var(--info)', background: 'var(--primary-soft)',
                   border: 'none', borderRadius: 8, cursor: 'pointer',
                   touchAction: 'manipulation', userSelect: 'none',
                 }}

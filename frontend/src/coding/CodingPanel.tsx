@@ -191,7 +191,7 @@ export default function CodingPanel() {
               }}
               style={{
                 width: '100%', fontSize: 13, padding: '6px 9px',
-                border: '1px solid #d5dae2', borderRadius: 6, boxSizing: 'border-box',
+                border: '1px solid var(--line-strong)', borderRadius: 6, boxSizing: 'border-box',
               }}
             />
             <div className="coding-suggest">
@@ -436,7 +436,7 @@ export default function CodingPanel() {
             }}
             style={{
               flex: 1, minWidth: 0, fontSize: 12, padding: '5px 8px',
-              border: '1px solid #d5dae2', borderRadius: 6,
+              border: '1px solid var(--line-strong)', borderRadius: 6,
             }}
           />
           <button type="button" className="coding-primary-btn" onClick={() => { createTopCode(newCodeName); setNewCodeName('') }}>
@@ -485,7 +485,7 @@ export default function CodingPanel() {
               onChange={(e) => updateCodeField(activeCode.id, { definition: e.target.value })}
               style={{
                 width: '100%', boxSizing: 'border-box', minHeight: 54, fontSize: 12, lineHeight: 1.6,
-                padding: '5px 8px', border: '1px solid #e3e6ea', borderRadius: 6, resize: 'vertical',
+                padding: '5px 8px', border: '1px solid var(--line)', borderRadius: 6, resize: 'vertical',
               }}
             />
             <div className="coding-label">移动到…</div>

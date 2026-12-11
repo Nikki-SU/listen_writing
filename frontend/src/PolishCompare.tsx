@@ -59,28 +59,28 @@ export default function PolishCompare({
   }
 
   return (
-    <div className="scroll-hidden" style={{ flex: 1, minWidth: 0, minHeight: 0, overflowY: 'auto', border: '1px solid #eef1f5', borderRadius: 8 }}>
-      <div style={{ position: 'sticky', top: 0, zIndex: 1, display: 'grid', gridTemplateColumns: '1fr 1fr', background: '#f8fbff', borderBottom: '1px solid #e6ecf5', padding: '6px 10px', fontSize: 11, color: '#6b7280' }}>
+    <div className="scroll-hidden" style={{ flex: 1, minWidth: 0, minHeight: 0, overflowY: 'auto', border: '1px solid var(--info-soft)', borderRadius: 8 }}>
+      <div style={{ position: 'sticky', top: 0, zIndex: 1, display: 'grid', gridTemplateColumns: '1fr 1fr', background: 'var(--surface-sunken)', borderBottom: '1px solid var(--line)', padding: '6px 10px', fontSize: 11, color: 'var(--text-secondary)' }}>
         <div>原文（{sentences.length} 句）</div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <span style={{ flex: 1, color: '#245c9c' }}>
+          <span style={{ flex: 1, color: 'var(--primary)' }}>
             AI 修改{polishing ? ` · ${stage || '处理中…'}` : ` · ${suggestions.length} 条`}
           </span>
           {polishing && onStop && (
-            <button onClick={onStop} title="停止纠错" aria-label="停止纠错" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 22, height: 20, border: '1px solid #f0c9cc', color: '#b00020', background: '#fff', borderRadius: 4, cursor: 'pointer' }}><StopIcon size={11} /></button>
+            <button onClick={onStop} title="停止纠错" aria-label="停止纠错" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 22, height: 20, border: '1px solid var(--danger-line)', color: 'var(--danger)', background: 'var(--surface)', borderRadius: 4, cursor: 'pointer' }}><StopIcon size={11} /></button>
           )}
-          <button onClick={onClose} title="关闭纠错对照" aria-label="关闭纠错对照" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 22, height: 20, border: '1px solid #dde3ea', color: '#5b6472', background: '#fff', borderRadius: 4, cursor: 'pointer' }}><CrossIcon /></button>
+          <button onClick={onClose} title="关闭纠错对照" aria-label="关闭纠错对照" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 22, height: 20, border: '1px solid var(--info-line)', color: 'var(--text-secondary)', background: 'var(--surface)', borderRadius: 4, cursor: 'pointer' }}><CrossIcon /></button>
         </div>
       </div>
       {sentences.map((s) => {
         const sug = bySentence.get(s.id)
         return (
-          <div key={s.id} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', borderBottom: '1px solid #f2f4f7', background: sug ? '#f7fdf9' : '#fff' }}>
-            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '8px 10px', borderRight: '1px solid #f2f4f7' }}>
-              <button type="button" onClick={(e) => { e.stopPropagation(); onSeek(s, true) }} title="只播这一句" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 24, height: 24, flexShrink: 0, color: '#1d4ed8', background: '#eef4ff', border: '1px solid #dbe6ff', borderRadius: 4, cursor: 'pointer', marginTop: 1 }}>
+          <div key={s.id} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', borderBottom: '1px solid var(--surface-sunken)', background: sug ? 'var(--success)' : 'var(--surface)' }}>
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '8px 10px', borderRight: '1px solid var(--surface-sunken)' }}>
+              <button type="button" onClick={(e) => { e.stopPropagation(); onSeek(s, true) }} title="只播这一句" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 24, height: 24, flexShrink: 0, color: 'var(--info)', background: 'var(--info-soft)', border: '1px solid var(--info-line)', borderRadius: 4, cursor: 'pointer', marginTop: 1 }}>
                 <PlayIcon size={11} />
               </button>
-              <span style={{ fontSize: 12, color: '#999', flexShrink: 0, paddingTop: 2, fontVariantNumeric: 'tabular-nums' }}>{fmtMs(s.start_ms)}</span>
+              <span style={{ fontSize: 12, color: 'var(--text-muted)', flexShrink: 0, paddingTop: 2, fontVariantNumeric: 'tabular-nums' }}>{fmtMs(s.start_ms)}</span>
               {onSpeakerClick ? (
                 <SpeakerTag speaker={s.speaker} order={order} onClick={(e) => { e.stopPropagation(); onSpeakerClick(s, e.shiftKey) }} title="点一下换下一位发言人；Shift + 点击把这一整段同标签的句子一起换" />
               ) : (
@@ -98,28 +98,28 @@ export default function PolishCompare({
                         if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) toggleEdit(s.id, sug.after)
                       }}
                       title="直接修改 AI 修正后的这一句；改完再点一次铅笔退出"
-                      style={{ flex: 1, minWidth: 0, minHeight: 48, fontSize: 15, lineHeight: 1.7, padding: '4px 8px', boxSizing: 'border-box', resize: 'vertical', color: '#f8fafc', background: '#1f2937', border: '1px solid #111827', borderRadius: 6, caretColor: '#fff' }} />
+                      style={{ flex: 1, minWidth: 0, minHeight: 48, fontSize: 15, lineHeight: 1.7, padding: '4px 8px', boxSizing: 'border-box', resize: 'vertical', color: 'var(--text)', background: 'var(--surface)', border: '1px solid var(--primary)', borderRadius: 6, caretColor: 'var(--text)' }} />
                   ) : (
-                    <div style={{ flex: 1, minWidth: 0, fontSize: 15, color: '#1e7e34', lineHeight: 1.7, whiteSpace: 'pre-wrap' }}>
+                    <div style={{ flex: 1, minWidth: 0, fontSize: 15, color: 'var(--success)', lineHeight: 1.7, whiteSpace: 'pre-wrap' }}>
                       {edited[s.id] ?? sug.after}
-                      {edited[s.id] != null && <span style={{ fontSize: 10, color: '#8a8f98', marginLeft: 6 }}>已手改</span>}
+                      {edited[s.id] != null && <span style={{ fontSize: 10, color: 'var(--text-muted)', marginLeft: 6 }}>已手改</span>}
                     </div>
                   )}
                   <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
-                    <button onClick={() => onAccept(sug, editId === s.id ? draft : edited[s.id])} title="正确（采纳建议）" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 26, height: 24, border: '1px solid #b7dfc2', color: '#1e7e34', background: '#fff', borderRadius: 4, cursor: 'pointer' }}><CheckIcon /></button>
-                    <button onClick={() => onDismiss(sug)} title="错误（保留原文）" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 26, height: 24, border: '1px solid #f0c9cc', color: '#b00020', background: '#fff', borderRadius: 4, cursor: 'pointer' }}><CrossIcon /></button>
-                    <button onClick={() => toggleEdit(s.id, sug.after)} title={editId === s.id ? '退出编辑（保留修改）' : '自己改'} style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 26, height: 24, borderRadius: 4, cursor: 'pointer', color: editId === s.id ? '#fff' : '#5b6472', background: editId === s.id ? '#1f2937' : '#fff', border: '1px solid ' + (editId === s.id ? '#111827' : '#dde3ea') }}><EditIcon size={13} /></button>
+                    <button onClick={() => onAccept(sug, editId === s.id ? draft : edited[s.id])} title="正确（采纳建议）" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 26, height: 24, border: '1px solid var(--success-line)', color: 'var(--success)', background: 'var(--surface)', borderRadius: 4, cursor: 'pointer' }}><CheckIcon /></button>
+                    <button onClick={() => onDismiss(sug)} title="错误（保留原文）" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 26, height: 24, border: '1px solid var(--danger-line)', color: 'var(--danger)', background: 'var(--surface)', borderRadius: 4, cursor: 'pointer' }}><CrossIcon /></button>
+                    <button onClick={() => toggleEdit(s.id, sug.after)} title={editId === s.id ? '退出编辑（保留修改）' : '自己改'} style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 26, height: 24, borderRadius: 4, cursor: 'pointer', color: editId === s.id ? 'var(--surface)' : 'var(--text-secondary)', background: editId === s.id ? 'var(--text)' : 'var(--surface)', border: '1px solid ' + (editId === s.id ? 'var(--info)' : 'var(--info-line)') }}><EditIcon size={13} /></button>
                   </div>
                 </>
               ) : (
-                <span style={{ fontSize: 11, color: '#c6ccd5' }}>{polishing ? '' : '—'}</span>
+                <span style={{ fontSize: 11, color: 'var(--info-line)' }}>{polishing ? '' : '—'}</span>
               )}
             </div>
           </div>
         )
       })}
       {suggestions.length === 0 && !polishing && (
-        <div style={{ padding: 20, fontSize: 12, color: '#6b7280', textAlign: 'center' }}>未发现需要修改的句子。</div>
+        <div style={{ padding: 20, fontSize: 12, color: 'var(--text-secondary)', textAlign: 'center' }}>未发现需要修改的句子。</div>
       )}
     </div>
   )

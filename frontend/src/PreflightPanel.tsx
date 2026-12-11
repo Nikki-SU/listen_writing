@@ -75,8 +75,8 @@ export default function PreflightPanel() {
         width: collapsed ? 260 : 340,
         maxHeight: collapsed ? 52 : 'min(70vh, 460px)',
         overflow: 'hidden',
-        background: '#fff',
-        border: '1px solid #dfe3e8',
+        background: 'var(--surface)',
+        border: '1px solid var(--line-strong)',
         borderRadius: 12,
         boxShadow: '0 6px 24px rgba(0,0,0,.12)',
         zIndex: 60,
@@ -87,8 +87,8 @@ export default function PreflightPanel() {
       <div
         style={{
           display: 'flex', alignItems: 'center', gap: 8,
-          padding: '10px 14px', background: isRunning ? '#eef5ff' : errCount ? '#fdecea' : '#eef8f0',
-          borderBottom: collapsed ? 'none' : '1px solid #eef0f3', cursor: 'pointer',
+          padding: '10px 14px', background: isRunning ? 'var(--info-soft)' : errCount ? 'var(--danger-soft)' : 'var(--success-soft)',
+          borderBottom: collapsed ? 'none' : '1px solid var(--surface-sunken)', cursor: 'pointer',
         }}
         onClick={() => setCollapsed((v) => !v)}
       >
@@ -96,11 +96,11 @@ export default function PreflightPanel() {
         <strong style={{ flex: 1 }}>
           {isRunning ? '正在准备模型与组件' : errCount ? '部分内容未准备好' : '模型与组件已就绪'}
         </strong>
-        <span style={{ color: '#888', fontSize: 12 }}>{doneCount}/{state.steps.length} 项</span>
+        <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>{doneCount}/{state.steps.length} 项</span>
         <button
           onClick={(e) => { e.stopPropagation(); setCollapsed((v) => !v) }}
           title={collapsed ? '展开' : '收起'}
-          style={{ border: 'none', background: 'none', cursor: 'pointer', fontSize: 13, color: '#888' }}
+          style={{ border: 'none', background: 'none', cursor: 'pointer', fontSize: 13, color: 'var(--text-muted)' }}
         >
           {collapsed ? '▲' : '▼'}
         </button>
@@ -108,7 +108,7 @@ export default function PreflightPanel() {
           <button
             onClick={(e) => { e.stopPropagation(); setDismissed(true) }}
             title="关闭"
-            style={{ border: 'none', background: 'none', cursor: 'pointer', fontSize: 14, color: '#888' }}
+            style={{ border: 'none', background: 'none', cursor: 'pointer', fontSize: 14, color: 'var(--text-muted)' }}
           >
             ×
           </button>
@@ -118,16 +118,16 @@ export default function PreflightPanel() {
       {!collapsed && (
         <div style={{ padding: '10px 14px', overflowY: 'auto', maxHeight: 'min(60vh, 390px)' }}>
           {/* 总进度条 */}
-          <div style={{ height: 7, background: '#eef0f3', borderRadius: 4, overflow: 'hidden' }}>
+          <div style={{ height: 7, background: 'var(--surface-sunken)', borderRadius: 4, overflow: 'hidden' }}>
             <div
               style={{
                 width: `${Math.max(2, totalPct)}%`, height: '100%',
-                background: isRunning ? '#4285f4' : errCount ? '#e0a800' : '#1e7e34',
+                background: isRunning ? 'var(--primary)' : errCount ? 'var(--warning)' : 'var(--success)',
                 borderRadius: 4, transition: 'width .4s',
               }}
             />
           </div>
-          <p style={{ margin: '8px 0 10px', fontSize: 12, color: '#666', lineHeight: 1.6 }}>
+          <p style={{ margin: '8px 0 10px', fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
             {state.message}
             {isRunning && ' · 你可以继续使用其他功能，下载在后台自动进行。'}
           </p>
@@ -137,8 +137,8 @@ export default function PreflightPanel() {
             {state.steps.map((s) => (
               <div key={s.id}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 12 }}>
-                  <span style={{ color: s.status === 'error' ? '#b00020' : '#333', flex: 1 }}>{s.label}</span>
-                  <span style={{ color: '#999', flexShrink: 0 }}>
+                  <span style={{ color: s.status === 'error' ? 'var(--danger)' : 'var(--text)', flex: 1 }}>{s.label}</span>
+                  <span style={{ color: 'var(--text-muted)', flexShrink: 0 }}>
                     {s.status === 'done' ? '✓ 已就绪'
                       : s.status === 'error' ? '失败'
                       : s.status === 'running' ? `${s.progress || 0}%`
@@ -147,14 +147,14 @@ export default function PreflightPanel() {
                 </div>
                 {s.status === 'running' && (
                   <>
-                    <div style={{ height: 4, background: '#eef0f3', borderRadius: 3, marginTop: 4 }}>
-                      <div style={{ width: `${Math.max(3, s.progress || 0)}%`, height: 4, background: '#4285f4', borderRadius: 3 }} />
+                    <div style={{ height: 4, background: 'var(--surface-sunken)', borderRadius: 3, marginTop: 4 }}>
+                      <div style={{ width: `${Math.max(3, s.progress || 0)}%`, height: 4, background: 'var(--primary)', borderRadius: 3 }} />
                     </div>
-                    <div style={{ fontSize: 11, color: '#999', marginTop: 3 }}>{s.message}</div>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 3 }}>{s.message}</div>
                   </>
                 )}
                 {s.status === 'error' && (
-                  <div style={{ fontSize: 11, color: '#b00020', marginTop: 3 }}>{s.message}</div>
+                  <div style={{ fontSize: 11, color: 'var(--danger)', marginTop: 3 }}>{s.message}</div>
                 )}
               </div>
             ))}

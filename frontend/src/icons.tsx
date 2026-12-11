@@ -55,10 +55,10 @@ export const ICON_BTN = {
   width: 26,
   height: 24,
   padding: 0,
-  background: '#fff',
-  border: '1px solid #dde3ea',
+  background: 'var(--surface)',
+  border: '1px solid var(--info-line)',
   borderRadius: 4,
-  color: '#5b6472',
+  color: 'var(--text-secondary)',
   cursor: 'pointer',
   flexShrink: 0,
 } as const

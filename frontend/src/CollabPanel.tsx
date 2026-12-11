@@ -71,7 +71,7 @@ type Tab = (typeof TABS)[number][0]
 
 const ICON_BTN: React.CSSProperties = {
   display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-  border: '1px solid #e3e6ea', borderRadius: 6, background: '#fff',
+  border: '1px solid var(--line)', borderRadius: 6, background: 'var(--surface)',
   cursor: 'pointer', padding: 0,
 }
 
@@ -1051,7 +1051,7 @@ export default function CollabPanel({
                 flexDirection: 'column',
               }
             : {
-                background: '#fff',
+                background: 'var(--surface)',
                 borderRadius: 12,
                 width: 'min(980px, 100%)',
                 maxHeight: '88vh',
@@ -1067,7 +1067,7 @@ export default function CollabPanel({
         {!embedded && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
             <h2 style={{ margin: 0, fontSize: 17 }}>共享任务</h2>
-            <span style={{ fontSize: 11, color: '#8a8f98' }}>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
               一个配对码 = 一个共享任务（昵称 / 个人码在「设置」里修改）
             </span>
             <button onClick={onClose} style={{ marginLeft: 'auto', fontSize: 12, padding: '4px 10px' }}>
@@ -1078,10 +1078,10 @@ export default function CollabPanel({
 
         {(error || notice) && (
           <div style={gridMode
-            ? { position: 'fixed', top: 60, left: '50%', transform: 'translateX(-50%)', zIndex: 90, background: '#fff', border: `1px solid ${error ? '#f0c9cc' : '#c9e6cf'}`, borderRadius: 8, padding: '6px 12px', fontSize: 12, color: error ? '#b00020' : '#1e7e34', boxShadow: '0 4px 16px rgba(0,0,0,.12)', maxWidth: '80%' }
+            ? { position: 'fixed', top: 60, left: '50%', transform: 'translateX(-50%)', zIndex: 90, background: 'var(--surface)', border: `1px solid ${error ? 'var(--danger-line)' : 'var(--success-line)'}`, borderRadius: 8, padding: '6px 12px', fontSize: 12, color: error ? 'var(--danger)' : 'var(--success)', boxShadow: '0 4px 16px rgba(0,0,0,.12)', maxWidth: '80%' }
             : { marginBottom: 8 }}>
-            {error && <div style={{ color: '#b00020' }}>{error}</div>}
-            {notice && <div style={{ color: '#1e7e34' }}>{notice}</div>}
+            {error && <div style={{ color: 'var(--danger)' }}>{error}</div>}
+            {notice && <div style={{ color: 'var(--success)' }}>{notice}</div>}
           </div>
         )}
 
@@ -1092,8 +1092,8 @@ export default function CollabPanel({
               width: gridMode ? undefined : 260,
               gridColumn: gridMode ? 'span 1' : undefined,
               flexShrink: 0,
-              background: '#fff',
-              border: '1px solid #e8ebf0',
+              background: 'var(--surface)',
+              border: '1px solid var(--line)',
               borderRadius: 12,
               padding: 14,
               display: 'flex',
@@ -1109,14 +1109,14 @@ export default function CollabPanel({
               <button
                 onClick={() => { setJoinOpen(false); setCreateOpen((v) => !v) }}
                 title="新建群组" aria-label="新建群组"
-                style={{ ...ICON_BTN, width: 24, height: 24, color: createOpen ? '#245c9c' : '#5b6472' }}
+                style={{ ...ICON_BTN, width: 24, height: 24, color: createOpen ? 'var(--primary)' : 'var(--text-secondary)' }}
               >
                 <PlusIcon size={14} />
               </button>
               <button
                 onClick={() => { setCreateOpen(false); setJoinOpen((v) => !v) }}
                 title="加入群组" aria-label="加入群组"
-                style={{ ...ICON_BTN, width: 24, height: 24, color: joinOpen ? '#245c9c' : '#5b6472' }}
+                style={{ ...ICON_BTN, width: 24, height: 24, color: joinOpen ? 'var(--primary)' : 'var(--text-secondary)' }}
               >
                 <EnterIcon size={14} />
               </button>
@@ -1179,7 +1179,7 @@ export default function CollabPanel({
             <div className="scroll-hidden" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {groups.length === 0 && (
-                  <div style={{ fontSize: 12, color: '#999', lineHeight: 1.7 }}>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.7 }}>
                     还没有共享任务。点右上角 ＋ 新建一个；已经拿到配对码就点 → 输入配对码加入。
                   </div>
                 )}
@@ -1189,20 +1189,20 @@ export default function CollabPanel({
                     onClick={() => void selectGroup(g.id)}
                     style={{
                       textAlign: 'left',
-                      border: `1px solid ${selected?.id === g.id ? '#c7d7f2' : '#e2e6ec'}`,
+                      border: `1px solid ${selected?.id === g.id ? 'var(--info)' : 'var(--info-soft)'}`,
                       borderRadius: 8,
-                      background: selected?.id === g.id ? '#e8f0fe' : '#fbfcfe',
+                      background: selected?.id === g.id ? 'var(--primary-soft)' : 'transparent',
                       padding: '8px 10px',
                       cursor: 'pointer',
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                       <span style={{ fontSize: 13, fontWeight: 600 }}>{g.name}</span>
-                      <span style={{ fontSize: 11, color: '#8a8f98' }}>
+                      <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                         {g.mode === 'replica' ? '有副本' : '无副本'} · {g.my_role_name}
                       </span>
                     </div>
-                    <div style={{ fontSize: 11, color: '#8a8f98', marginTop: 3 }}>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 3 }}>
                       配对码 {g.code} · {g.member_count} 人 · {g.material_count} 份材料
                       {g.pending_proposals > 0 ? ` · ${g.pending_proposals} 条待合并` : ''}
                       {g.pending_playbacks > 0 ? ` · ${g.pending_playbacks} 条播放待批` : ''}
@@ -1212,8 +1212,8 @@ export default function CollabPanel({
               </div>
 
               {selected && (
-                <div style={{ marginTop: 14, borderTop: '1px solid #f0f2f5', paddingTop: 10 }}>
-                  <div style={{ fontSize: 11, fontWeight: 600, color: '#8a8f98', marginBottom: 6 }}>材料</div>
+                <div style={{ marginTop: 14, borderTop: '1px solid var(--line-faint)', paddingTop: 10 }}>
+                  <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 6 }}>材料</div>
                   {has('material') && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 8 }}>
                       <select
@@ -1251,13 +1251,13 @@ export default function CollabPanel({
                       >
                         导入逐字稿并灌入
                       </button>
-                      <span style={{ fontSize: 10, color: '#8a8f98' }}>
+                      <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>
                         材料是快照；之后原录音再改不会自动同步。
                       </span>
                     </div>
                   )}
                   {materials.length === 0 ? (
-                    <div style={{ fontSize: 12, color: '#999', lineHeight: 1.7 }}>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.7 }}>
                       {has('edit') || has('merge')
                         ? '这个共享任务还没有材料。'
                         : '当前没有可看的材料：只读 / 审查者只能看到完成脱敏（阶段 2）之后的版本。'}
@@ -1267,16 +1267,16 @@ export default function CollabPanel({
                       {materials.map((m) => (
                         <div key={m.id} style={{
                           display: 'flex', alignItems: 'center', gap: 6,
-                          border: `1px solid ${materialView?.material.id === m.id ? '#c7d7f2' : '#e2e6ec'}`,
+                          border: `1px solid ${materialView?.material.id === m.id ? 'var(--info)' : 'var(--info-soft)'}`,
                           borderRadius: 8,
-                          background: materialView?.material.id === m.id ? '#e8f0fe' : '#fbfcfe',
+                          background: materialView?.material.id === m.id ? 'var(--primary-soft)' : 'transparent',
                           padding: '7px 9px',
                         }}>
                           <span onClick={() => void openMaterial(m.id)} style={{ flex: 1, fontSize: 12, fontWeight: 600, cursor: 'pointer', minWidth: 0 }}>{m.name}</span>
                           {m.can_remove && (
                             <>
-                              <button onClick={(e) => { e.stopPropagation(); void onRenameMaterial(m.id, m.name) }} title="材料改名" style={{ fontSize: 11, padding: '1px 6px', borderRadius: 4, color: '#5b6472', border: '1px solid #e3e6ea', background: '#fff', cursor: 'pointer' }}>✎</button>
-                              <button onClick={() => void onRemoveMaterial(m.id, m.name)} title="撤回这份材料（相关提案一并清掉）" style={{ fontSize: 11, padding: '1px 6px', borderRadius: 4, color: '#b00020', border: '1px solid #f0c9cc', background: '#fff', cursor: 'pointer' }}>×</button>
+                              <button onClick={(e) => { e.stopPropagation(); void onRenameMaterial(m.id, m.name) }} title="材料改名" style={{ fontSize: 11, padding: '1px 6px', borderRadius: 4, color: 'var(--text-secondary)', border: '1px solid var(--line)', background: 'var(--surface)', cursor: 'pointer' }}>✎</button>
+                              <button onClick={() => void onRemoveMaterial(m.id, m.name)} title="撤回这份材料（相关提案一并清掉）" style={{ fontSize: 11, padding: '1px 6px', borderRadius: 4, color: 'var(--danger)', border: '1px solid var(--danger-line)', background: 'var(--surface)', cursor: 'pointer' }}>×</button>
                             </>
                           )}
                         </div>
@@ -1294,8 +1294,8 @@ export default function CollabPanel({
               flex: gridMode ? undefined : 1,
               gridColumn: gridMode ? (chatOpen ? 'span 3' : 'span 4') : undefined,
               minWidth: 0,
-              background: '#fff',
-              border: '1px solid #e8ebf0',
+              background: 'var(--surface)',
+              border: '1px solid var(--line)',
               borderRadius: 12,
               padding: 14,
               display: 'flex',
@@ -1306,7 +1306,7 @@ export default function CollabPanel({
             }}
           >
             {!selected ? (
-              <div style={{ margin: 'auto', fontSize: 13, color: '#8a8f98', textAlign: 'center' }}>
+              <div style={{ margin: 'auto', fontSize: 13, color: 'var(--text-muted)', textAlign: 'center' }}>
                 从左边选择一个共享任务，或新建/加入一个。
               </div>
             ) : (
@@ -1316,17 +1316,17 @@ export default function CollabPanel({
                     {mainView === 'collab' && !materialView && <span style={{ fontSize: 14, fontWeight: 600 }}>{selected.name}</span>}
                     {!chatOpen && (
                       <button onClick={() => setChatOpen(true)} title="展开群聊" aria-label="展开群聊"
-                        style={{ ...ICON_BTN, width: 24, height: 22, color: '#245c9c' }}>▸</button>
+                        style={{ ...ICON_BTN, width: 24, height: 22, color: 'var(--primary)' }}>▸</button>
                     )}
                     {requests.filter((r) => r.status === 'pending').length > 0 && has('roles') && (
-                      <span style={{ fontSize: 11, color: '#8a5a00' }}>
+                      <span style={{ fontSize: 11, color: 'var(--warning)' }}>
                         {requests.filter((r) => r.status === 'pending').length} 条管理员任免待你决定
                       </span>
                     )}
                   </div>
                 )}
 
-            <div style={{ display: mainView === 'collab' ? 'none' : 'flex', gap: 4, borderBottom: '1px solid #eee', marginBottom: 12 }}>
+            <div style={{ display: mainView === 'collab' ? 'none' : 'flex', gap: 4, borderBottom: '1px solid var(--surface-sunken)', marginBottom: 12 }}>
               {visibleTabs.map(([key, label]) => (
                 <button
                   key={key}
@@ -1335,9 +1335,9 @@ export default function CollabPanel({
                     fontSize: 12,
                     padding: '5px 12px',
                     border: 'none',
-                    borderBottom: tab === key ? '2px solid #245c9c' : '2px solid transparent',
+                    borderBottom: tab === key ? '2px solid var(--primary)' : '2px solid transparent',
                     background: 'transparent',
-                    color: tab === key ? '#245c9c' : '#666',
+                    color: tab === key ? 'var(--primary)' : 'var(--text-secondary)',
                     cursor: 'pointer',
                   }}
                 >
@@ -1366,20 +1366,20 @@ export default function CollabPanel({
               >
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 10, flexWrap: 'wrap' }}>
                   <span style={{ fontSize: 13, fontWeight: 600 }}>{materialView.material.name}</span>
-                  <span style={{ fontSize: 11, color: '#8a8f98' }}>
+                  <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                     版本 {materialView.material.version} · 阶段 {materialView.material.stage} · {localSentences().length} 句
                   </span>
                   {!materialView.review_mode && workspaceMode === 'transcript' && (
                     <div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
                       <button onClick={() => api.downloadMaterialExport(materialView.material.name, localSentences(), 'md')}
-                        title="导出为 Markdown" style={{ fontSize: 11, padding: '3px 8px', borderRadius: 4, cursor: 'pointer', border: '1px solid #ddd', background: '#fff' }}>MD</button>
+                        title="导出为 Markdown" style={{ fontSize: 11, padding: '3px 8px', borderRadius: 4, cursor: 'pointer', border: '1px solid var(--line-strong)', background: 'var(--surface)' }}>MD</button>
                       <button onClick={() => api.downloadMaterialExport(materialView.material.name, localSentences(), 'json')}
-                        title="导出为 JSON" style={{ fontSize: 11, padding: '3px 8px', borderRadius: 4, cursor: 'pointer', border: '1px solid #ddd', background: '#fff' }}>JSON</button>
+                        title="导出为 JSON" style={{ fontSize: 11, padding: '3px 8px', borderRadius: 4, cursor: 'pointer', border: '1px solid var(--line-strong)', background: 'var(--surface)' }}>JSON</button>
                       <button
                         onClick={() => void runMaterialPolish()}
                         disabled={aiJob?.status === 'running'}
                         title="用本地 AI 逐句检查错别字/语病；只给建议，采纳后写入本地草稿，提交走审批"
-                        style={{ fontSize: 12, padding: '4px 10px', borderRadius: 4, cursor: 'pointer', border: '1px solid #ddd', color: '#245c9c', background: '#fff' }}
+                        style={{ fontSize: 12, padding: '4px 10px', borderRadius: 4, cursor: 'pointer', border: '1px solid var(--line-strong)', color: 'var(--primary)', background: 'var(--surface)' }}
                       >
                         {aiJob?.status === 'running' ? `AI 检查中 ${aiJob.processed}/${aiJob.total}…` : 'AI 纠错'}
                       </button>
@@ -1387,35 +1387,35 @@ export default function CollabPanel({
                         onClick={() => (resegJob?.status === 'running' || resegDone ? setResegOpen(true) : void runMaterialResegment())}
                         disabled={resegJob?.status === 'running' && !resegOpen}
                         title="把按停顿切碎的片段合并成完整句子；只给预览，应用后整段替换本地分支，提交走 PR"
-                        style={{ fontSize: 12, padding: '4px 10px', borderRadius: 4, cursor: 'pointer', border: '1px solid #ddd', color: '#245c9c', background: '#fff' }}
+                        style={{ fontSize: 12, padding: '4px 10px', borderRadius: 4, cursor: 'pointer', border: '1px solid var(--line-strong)', color: 'var(--primary)', background: 'var(--surface)' }}
                       >
                         {resegJob?.status === 'running' ? `整理中 ${resegJob.processed}/${resegJob.total}…` : 'AI 整理断句'}
                       </button>
                       <button
                         onClick={() => setSpeakerPanelOpen((v) => !v)}
                         title="新增 / 改名 / 并入发言人，句内点标签可换人（本地草稿，提交走审批）"
-                        style={{ fontSize: 12, padding: '4px 10px', borderRadius: 4, cursor: 'pointer', border: `1px solid ${speakerPanelOpen ? '#8ab4f8' : '#ddd'}`, color: '#245c9c', background: speakerPanelOpen ? '#eef5ff' : '#fff' }}
+                        style={{ fontSize: 12, padding: '4px 10px', borderRadius: 4, cursor: 'pointer', border: `1px solid ${speakerPanelOpen ? 'var(--primary-line)' : 'var(--line-strong)'}`, color: 'var(--primary)', background: speakerPanelOpen ? 'var(--info-soft)' : 'var(--surface)' }}
                       >
                         发言人
                       </button>
                       <button
                         onClick={() => { setMergeMode((v) => !v); setPaintColors({}) }}
                         title="把被 ASR 切碎的连续句子合并成一句（本地草稿，提交走审批）"
-                        style={{ fontSize: 12, padding: '4px 10px', borderRadius: 4, cursor: 'pointer', border: `1px solid ${mergeMode ? '#8ab4f8' : '#ddd'}`, color: '#245c9c', background: mergeMode ? '#eef5ff' : '#fff' }}
+                        style={{ fontSize: 12, padding: '4px 10px', borderRadius: 4, cursor: 'pointer', border: `1px solid ${mergeMode ? 'var(--primary-line)' : 'var(--line-strong)'}`, color: 'var(--primary)', background: mergeMode ? 'var(--info-soft)' : 'var(--surface)' }}
                       >
                         {mergeMode ? '退出合并' : '合并句子'}
                       </button>
                       <button
                         onClick={() => setRedactMode((v) => !v)}
                         title="进入脱敏态：选中文字后点类别即可标记；导出时替换为占位符"
-                        style={{ fontSize: 12, padding: '4px 10px', borderRadius: 4, cursor: 'pointer', border: `1px solid ${redactMode ? '#f0b429' : '#ddd'}`, color: redactMode ? '#8a5a00' : '#555', background: redactMode ? '#fff4e0' : '#fff' }}
+                        style={{ fontSize: 12, padding: '4px 10px', borderRadius: 4, cursor: 'pointer', border: `1px solid ${redactMode ? 'var(--warning)' : 'var(--line-strong)'}`, color: redactMode ? 'var(--warning)' : 'var(--text-secondary)', background: redactMode ? 'var(--warning-soft)' : 'var(--surface)' }}
                       >
                         {redactMode ? '退出脱敏' : '脱敏'}
                       </button>
                     </div>
                   )}
                   {materialView.review_mode && (
-                    <span style={{ fontSize: 11, color: '#8a5a00', background: '#fff4e0', padding: '2px 8px', borderRadius: 4 }}>
+                    <span style={{ fontSize: 11, color: 'var(--warning)', background: 'var(--warning-soft)', padding: '2px 8px', borderRadius: 4 }}>
                       审查模式 · 禁复制 / 禁下载
                     </span>
                   )}
@@ -1440,12 +1440,12 @@ export default function CollabPanel({
                 )}
 
                 {redactMode && !materialView.review_mode && workspaceMode === 'transcript' && (
-                  <div style={{ border: '1px solid #f0d9a8', background: '#fffcf5', borderRadius: 8, padding: 8, marginBottom: 10 }}>
+                  <div style={{ border: '1px solid var(--warning)', background: 'var(--warning)', borderRadius: 8, padding: 8, marginBottom: 10 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
-                      <span style={{ fontSize: 11, color: '#8a5a00' }}>脱敏类别：</span>
+                      <span style={{ fontSize: 11, color: 'var(--warning)' }}>脱敏类别：</span>
                       {redactCats.filter((c) => c.enabled).map((c) => (
                         <button key={c.id} onClick={() => setActiveCat(c.id)} title={c.placeholder}
-                          style={{ fontSize: 11, padding: '2px 8px', borderRadius: 10, cursor: 'pointer', border: `1px solid ${activeCat === c.id ? c.color : '#ddd'}`, background: activeCat === c.id ? `${c.color}22` : '#fff', color: c.color }}>
+                          style={{ fontSize: 11, padding: '2px 8px', borderRadius: 10, cursor: 'pointer', border: `1px solid ${activeCat === c.id ? c.color : 'var(--line-strong)'}`, background: activeCat === c.id ? `${c.color}22` : 'var(--surface)', color: c.color }}>
                           {c.name}
                         </button>
                       ))}
@@ -1454,38 +1454,38 @@ export default function CollabPanel({
                         {aiSuggesting ? '识别中…' : 'AI 识别敏感信息'}
                       </button>
                     </div>
-                    <div style={{ fontSize: 11, color: '#8a8f98', marginBottom: 6 }}>选中正文里的文字即可标为当前类别；点已标记文字可移除。</div>
-                    {redactError && <div style={{ fontSize: 11, color: '#b00020', marginBottom: 6 }}>{redactError}</div>}
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 6 }}>选中正文里的文字即可标为当前类别；点已标记文字可移除。</div>
+                    {redactError && <div style={{ fontSize: 11, color: 'var(--danger)', marginBottom: 6 }}>{redactError}</div>}
                     {catPanel && (
-                      <div style={{ border: '1px solid #eee', borderRadius: 6, padding: 8, marginBottom: 8, background: '#fff' }}>
-                        <div style={{ fontSize: 11, color: '#6b7280', marginBottom: 6 }}>群组共用一套类别；改名不影响已有标记的语义。</div>
+                      <div style={{ border: '1px solid var(--surface-sunken)', borderRadius: 6, padding: 8, marginBottom: 8, background: 'var(--surface)' }}>
+                        <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 6 }}>群组共用一套类别；改名不影响已有标记的语义。</div>
                         {catDraft.map((c, i) => (
                           <div key={i} style={{ display: 'flex', gap: 4, alignItems: 'center', marginBottom: 4 }}>
                             <input type="color" value={c.color} onChange={(e) => setCatDraft((prev) => prev.map((x, j) => j === i ? { ...x, color: e.target.value } : x))} style={{ width: 28, height: 22, padding: 0 }} />
                             <input value={c.name} onChange={(e) => setCatDraft((prev) => prev.map((x, j) => j === i ? { ...x, name: e.target.value } : x))} placeholder="类别名" style={{ fontSize: 11, width: 90, padding: '2px 5px' }} />
                             <input value={c.placeholder} onChange={(e) => setCatDraft((prev) => prev.map((x, j) => j === i ? { ...x, placeholder: e.target.value } : x))} placeholder="[占位符]" style={{ fontSize: 11, width: 90, padding: '2px 5px' }} />
-                            <label style={{ fontSize: 10, color: '#666' }}><input type="checkbox" checked={c.enabled} onChange={(e) => setCatDraft((prev) => prev.map((x, j) => j === i ? { ...x, enabled: e.target.checked } : x))} />启用</label>
+                            <label style={{ fontSize: 10, color: 'var(--text-secondary)' }}><input type="checkbox" checked={c.enabled} onChange={(e) => setCatDraft((prev) => prev.map((x, j) => j === i ? { ...x, enabled: e.target.checked } : x))} />启用</label>
                             <button onClick={() => setCatDraft((prev) => prev.filter((_, j) => j !== i))} disabled={catDraft.length <= 1} style={{ fontSize: 11 }} title="删除类别">×</button>
                           </div>
                         ))}
                         <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
-                          <button onClick={() => setCatDraft((prev) => [...prev, { id: 'c' + Date.now(), name: '', placeholder: '', color: '#0f766e', enabled: true }])} style={{ fontSize: 11, padding: '2px 8px' }}>+ 新增类别</button>
+                          <button onClick={() => setCatDraft((prev) => [...prev, { id: 'c' + Date.now(), name: '', placeholder: '', color: 'var(--success)', enabled: true }])} style={{ fontSize: 11, padding: '2px 8px' }}>+ 新增类别</button>
                           <button onClick={() => void saveCats()} style={{ fontSize: 11, padding: '2px 10px' }}>保存</button>
                           <button onClick={() => setCatPanel(false)} style={{ fontSize: 11, padding: '2px 10px' }}>取消</button>
                         </div>
                       </div>
                     )}
                     {aiSuggestions.length > 0 && (
-                      <div style={{ border: '1px solid #dce6f2', borderRadius: 6, padding: 8, background: '#f8fbff' }}>
+                      <div style={{ border: '1px solid var(--info-line)', borderRadius: 6, padding: 8, background: 'var(--info-soft)' }}>
                         <div style={{ display: 'flex', gap: 6, marginBottom: 6, alignItems: 'center' }}>
-                          <span style={{ fontSize: 11, color: '#245c9c', flex: 1 }}>AI 建议（{aiSuggestions.length}）</span>
+                          <span style={{ fontSize: 11, color: 'var(--primary)', flex: 1 }}>AI 建议（{aiSuggestions.length}）</span>
                           <button onClick={() => void acceptRedactSuggestions(aiSuggestions)} style={{ fontSize: 11, padding: '2px 8px' }}>全部采纳</button>
                           <button onClick={() => setAiSuggestions([])} style={{ fontSize: 11, padding: '2px 8px' }}>清空</button>
                         </div>
                         {aiSuggestions.map((sug, i) => (
-                          <div key={i} style={{ fontSize: 11, borderBottom: '1px solid #eef2f8', paddingBottom: 4, marginBottom: 4, lineHeight: 1.6 }}>
-                            <div style={{ color: '#8a8f98' }}>第 {sug.index + 1} 句 · {sug.quote}</div>
-                            <div style={{ color: '#1e7e34' }}>→ {sug.placeholder}</div>
+                          <div key={i} style={{ fontSize: 11, borderBottom: '1px solid var(--info-soft)', paddingBottom: 4, marginBottom: 4, lineHeight: 1.6 }}>
+                            <div style={{ color: 'var(--text-muted)' }}>第 {sug.index + 1} 句 · {sug.quote}</div>
+                            <div style={{ color: 'var(--success)' }}>→ {sug.placeholder}</div>
                             <div style={{ display: 'flex', gap: 4, marginTop: 2 }}>
                               <button onClick={() => void acceptRedactSuggestions([sug])} style={{ fontSize: 10, padding: '1px 8px' }}>采纳</button>
                               <button onClick={() => setAiSuggestions((list) => list.filter((_, j) => j !== i))} style={{ fontSize: 10, padding: '1px 8px' }}>忽略</button>
@@ -1503,13 +1503,13 @@ export default function CollabPanel({
 
                 <div style={{ position: 'relative', zIndex: 1 }}>
                   {materialView.review_mode && (
-                    <div style={{ fontSize: 11, color: '#8a8f98', marginBottom: 8 }}>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 8 }}>
                       仅显示阶段 2 之后的版本；历史共 {materialView.material.history.length} 条。
                     </div>
                   )}
 
                   {materialView.material.stale_redactions && (
-                    <div style={{ fontSize: 11, color: '#b00020', background: '#fdecea', borderRadius: 6, padding: '6px 8px', marginBottom: 8 }}>
+                    <div style={{ fontSize: 11, color: 'var(--danger)', background: 'var(--danger-soft)', borderRadius: 6, padding: '6px 8px', marginBottom: 8 }}>
                       有句子被修改，原脱敏标记已失效。请在本机重新脱敏并刷新材料后再送审。
                     </div>
                   )}
@@ -1612,8 +1612,8 @@ export default function CollabPanel({
                     rowStyle={(s, active) => {
                       const color = mergeMode ? paintColors[s.id] : undefined
                       return {
-                        background: mergeMode ? (color === 1 ? '#eef4ff' : color === 2 ? '#fff4e6' : '#fff') : active ? '#eef4ff' : 'transparent',
-                        borderLeft: mergeMode ? `3px solid ${color === 1 ? '#1a73e8' : color === 2 ? '#f59e0b' : 'transparent'}` : active ? '3px solid #4285f4' : '3px solid transparent',
+                        background: mergeMode ? (color === 1 ? 'var(--primary-soft)' : color === 2 ? 'var(--warning)' : 'var(--surface)') : active ? 'var(--primary-soft)' : 'transparent',
+                        borderLeft: mergeMode ? `3px solid ${color === 1 ? 'var(--primary)' : color === 2 ? 'var(--warning)' : 'transparent'}` : active ? '3px solid var(--primary)' : '3px solid transparent',
                       }
                     }}
 renderBody={(s) => {
@@ -1625,19 +1625,19 @@ renderBody={(s) => {
                         speakerTitle="单击换下一位发言人；Shift + 点击改整段（本地草稿，提交走审批）"
                         textId={redactMode ? `stext-${s.id}` : undefined}
                         onTextMouseUp={redactMode ? () => { void markSelection(s) } : undefined}
-                        textColor={draft !== undefined ? '#8a5a00' : undefined}
+                        textColor={draft !== undefined ? 'var(--warning)' : undefined}
                         tail={<>
                           {draft !== undefined && (
-                            <span style={{ fontSize: 10, color: '#8a5a00', background: '#fff4e0', padding: '1px 5px', borderRadius: 4, alignSelf: 'flex-start' }}>本地草稿</span>
+                            <span style={{ fontSize: 10, color: 'var(--warning)', background: 'var(--warning-soft)', padding: '1px 5px', borderRadius: 4, alignSelf: 'flex-start' }}>本地草稿</span>
                           )}
                           {localSpeakerEdits[s.id] !== undefined && (
-                            <span style={{ fontSize: 10, color: '#245c9c', background: '#eef4ff', padding: '1px 5px', borderRadius: 4, alignSelf: 'flex-start' }}>发言人已改</span>
+                            <span style={{ fontSize: 10, color: 'var(--primary)', background: 'var(--primary-soft)', padding: '1px 5px', borderRadius: 4, alignSelf: 'flex-start' }}>发言人已改</span>
                           )}
                           {!materialView.review_mode && has('view') && (
                             <button
                               onClick={() => { setLocalEditing(s); setLocalText(draft ?? s.text); setEditSentence(null); setError('') }}
                               title="本地改这一句（改完存入本地草稿，提交合并请到「审批」）"
-                              style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 24, height: 22, alignSelf: 'flex-start', color: '#666', flexShrink: 0, padding: 0 }}
+                              style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 24, height: 22, alignSelf: 'flex-start', color: 'var(--text-secondary)', flexShrink: 0, padding: 0 }}
                             >
                               <EditIcon />
                             </button>
@@ -1646,7 +1646,7 @@ renderBody={(s) => {
                             <button
                               onClick={(e) => { e.stopPropagation(); void onSubmitDeleteSentence(s) }}
                               title="提交删除这一句的提案（合并后生效）"
-                              style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 24, height: 22, alignSelf: 'flex-start', color: '#b00020', border: '1px solid #f0c9cc', borderRadius: 4, background: '#fff', flexShrink: 0, padding: 0 }}
+                              style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 24, height: 22, alignSelf: 'flex-start', color: 'var(--danger)', border: '1px solid var(--danger-line)', borderRadius: 4, background: 'var(--surface)', flexShrink: 0, padding: 0 }}
                             >
                               ×
                             </button>
@@ -1720,17 +1720,17 @@ renderBody={(s) => {
                       )}</SentenceLine>
                     }}                  />                  )}
                   {mergeMode && !materialView.review_mode && (
-                    <div style={{ marginTop: 8, border: '1px solid #dce6f2', borderRadius: 8, padding: 8 }}>
+                    <div style={{ marginTop: 8, border: '1px solid var(--info-line)', borderRadius: 8, padding: 8 }}>
                       <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: 11, color: '#8a8f98' }}>画笔：</span>
-                        {([{ value: 1, label: '蓝', bg: '#1a73e8' }, { value: 0, label: '白', bg: '#fff' }, { value: 2, label: '橙', bg: '#f59e0b' }] as const).map((o) => (
+                        <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>画笔：</span>
+                        {([{ value: 1, label: '蓝', bg: 'var(--primary)' }, { value: 0, label: '白', bg: 'var(--surface)' }, { value: 2, label: '橙', bg: 'var(--warning)' }] as const).map((o) => (
                           <button key={o.label} onClick={() => setPaintBrush(o.value)}
                             title={o.value === 0 ? '白色：取消分组' : `${o.label}色：连续的涂色句合并为一组`}
-                            style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, padding: '2px 8px', borderRadius: 12, border: '1px solid #ddd', background: '#fff', cursor: 'pointer', boxShadow: paintBrush === o.value ? '0 0 0 2px #1a73e8' : 'none' }}>
-                            <span style={{ width: 12, height: 12, borderRadius: 3, background: o.bg, border: '1px solid #ccc' }} />{o.label}
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, padding: '2px 8px', borderRadius: 12, border: '1px solid var(--line-strong)', background: 'var(--surface)', cursor: 'pointer', boxShadow: paintBrush === o.value ? '0 0 0 2px var(--primary)' : 'none' }}>
+                            <span style={{ width: 12, height: 12, borderRadius: 3, background: o.bg, border: '1px solid var(--line)' }} />{o.label}
                           </button>
                         ))}
-                        <span style={{ fontSize: 11, color: '#1a73e8', fontWeight: 600 }}>
+                        <span style={{ fontSize: 11, color: 'var(--primary)', fontWeight: 600 }}>
                           {paintCount === 0 ? '尚未分组' : `${paintCount} 句已涂 · ${mergeableGroups.length} 组 · 可减少 ${mergeReducible} 句`}
                         </span>
                       </div>
@@ -1748,20 +1748,20 @@ renderBody={(s) => {
                     </div>
                   )}
                   <div style={{ marginTop: 10 }}>
-                    <div style={{ fontSize: 11, color: '#8a8f98', marginBottom: 4 }}>版本历史</div>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>版本历史</div>
                     {materialView.material.history.map((h, i) => (
-                      <div key={i} style={{ fontSize: 11, color: '#6b7280', lineHeight: 1.7 }}>
+                      <div key={i} style={{ fontSize: 11, color: 'var(--text-secondary)', lineHeight: 1.7 }}>
                         {h.version} · {h.message} · {h.by} · {fmtTime(h.at)}
                       </div>
                     ))}
                   </div>
 
                   {!materialView.review_mode && has('submit') && Object.keys(localEdits).length > 0 && (
-                    <div style={{ marginTop: 10, border: '1px solid #dce6f2', borderRadius: 8, padding: 8 }}>
+                    <div style={{ marginTop: 10, border: '1px solid var(--info-line)', borderRadius: 8, padding: 8 }}>
                       <div style={{ fontSize: 12, fontWeight: 500, marginBottom: 6 }}>
                         本地分支（{Object.keys(localEdits).length} 处未提交改动）
                       </div>
-                      <div style={{ fontSize: 11, color: '#8a8f98', marginBottom: 6 }}>
+                      <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 6 }}>
                         勾选要提交为 PR 的改动；也可以只提交一部分。
                       </div>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 8 }}>
@@ -1771,10 +1771,10 @@ renderBody={(s) => {
                               onChange={() => setLocalSel((prev) => prev.includes(s.id) ? prev.filter((x) => x !== s.id) : [...prev, s.id])}
                               style={{ margin: '2px 0 0' }} />
                             <span>
-                              <span style={{ color: '#8a8f98' }}>第 {s.index + 1} 句：</span>
-                              <span style={{ color: '#b00020', textDecoration: 'line-through' }}>{s.text}</span>
-                              <span style={{ color: '#666' }}> → </span>
-                              <span style={{ color: '#1e7e34' }}>{localEdits[s.id]}</span>
+                              <span style={{ color: 'var(--text-muted)' }}>第 {s.index + 1} 句：</span>
+                              <span style={{ color: 'var(--danger)', textDecoration: 'line-through' }}>{s.text}</span>
+                              <span style={{ color: 'var(--text-secondary)' }}> → </span>
+                              <span style={{ color: 'var(--success)' }}>{localEdits[s.id]}</span>
                             </span>
                           </label>
                         ))}
@@ -1792,7 +1792,7 @@ renderBody={(s) => {
 
                   {selected.mode === 'replica' && has('merge') && !materialView.review_mode && (
                     <div style={{ marginTop: 10 }}>
-                      <div style={{ fontSize: 11, color: '#8a8f98', marginBottom: 4 }}>
+                      <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>
                         有副本模式：先在本地改，再提交节点合并（三方合并，冲突人工判断）。
                       </div>
                       <button
@@ -1844,14 +1844,14 @@ renderBody={(s) => {
                         </button>
                       )}
                       {mergeConflicts && (
-                        <div style={{ marginTop: 8, border: '1px solid #f0d6a8', background: '#fffaf0', borderRadius: 8, padding: 8 }}>
-                          <div style={{ fontSize: 11, color: '#8a5a00', marginBottom: 6 }}>冲突句（同一句在群组与本地都被改过）</div>
+                        <div style={{ marginTop: 8, border: '1px solid var(--warning)', background: 'var(--warning)', borderRadius: 8, padding: 8 }}>
+                          <div style={{ fontSize: 11, color: 'var(--warning)', marginBottom: 6 }}>冲突句（同一句在群组与本地都被改过）</div>
                           {mergeConflicts.map((c) => (
                             <div key={c.sentence_id} style={{ fontSize: 11, lineHeight: 1.7, marginBottom: 6 }}>
                               <div>第 {c.index + 1} 句</div>
-                              <div style={{ color: '#8a8f98' }}>共同基数：{c.base}</div>
-                              <div style={{ color: '#245c9c' }}>群组当前：{c.current}</div>
-                              <div style={{ color: '#8a5a00' }}>本地版本：{c.incoming}</div>
+                              <div style={{ color: 'var(--text-muted)' }}>共同基数：{c.base}</div>
+                              <div style={{ color: 'var(--primary)' }}>群组当前：{c.current}</div>
+                              <div style={{ color: 'var(--warning)' }}>本地版本：{c.incoming}</div>
                             </div>
                           ))}
                           <button
@@ -1890,14 +1890,14 @@ renderBody={(s) => {
               </div>
                 </>
               ) : (
-                <div style={{ fontSize: 12, color: '#999' }}>从左边选择一条材料查看转写与播放。</div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>从左边选择一条材料查看转写与播放。</div>
               )
             )}
 
             {/* ---- 成员与权限 ---- */}
             {tab === 'members' && (
               <div>
-                <div style={{ fontSize: 12, color: '#8a8f98', marginBottom: 8 }}>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 8 }}>
                   加入凭配对码，默认只读；审查者仅能看到阶段 2 之后的脱敏正文。管理员互任需群主通过。
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 14 }}>
@@ -1908,9 +1908,9 @@ renderBody={(s) => {
                       (myRole === 'owner' || (m.role !== 'admin' && myRole === 'admin')) &&
                       m.device_code !== identity.device_code
                     return (
-                      <div key={m.device_code} style={{ display: 'flex', alignItems: 'center', gap: 8, border: '1px solid #eee', borderRadius: 6, padding: '6px 8px' }}>
+                      <div key={m.device_code} style={{ display: 'flex', alignItems: 'center', gap: 8, border: '1px solid var(--surface-sunken)', borderRadius: 6, padding: '6px 8px' }}>
                         <span style={{ fontSize: 12, minWidth: 90 }}>{m.nick || '未命名'}</span>
-                        <span style={{ fontSize: 11, color: '#8a8f98', flex: 1 }}>{m.device_code}</span>
+                        <span style={{ fontSize: 11, color: 'var(--text-muted)', flex: 1 }}>{m.device_code}</span>
                         {editable ? (
                           <select
                             value={m.role}
@@ -1922,10 +1922,10 @@ renderBody={(s) => {
                             ))}
                           </select>
                         ) : (
-                          <span style={{ fontSize: 11, color: '#245c9c' }}>{roles[m.role]?.name || m.role}</span>
+                          <span style={{ fontSize: 11, color: 'var(--primary)' }}>{roles[m.role]?.name || m.role}</span>
                         )}
                         {has('members') && m.role !== 'owner' && m.device_code !== identity.device_code && (
-                          <button onClick={() => void onRemoveMember(m.device_code)} style={{ fontSize: 10, padding: '1px 6px', color: '#b00020' }}>
+                          <button onClick={() => void onRemoveMember(m.device_code)} style={{ fontSize: 10, padding: '1px 6px', color: 'var(--danger)' }}>
                             移除
                           </button>
                         )}
@@ -1938,7 +1938,7 @@ renderBody={(s) => {
                   <div style={{ marginBottom: 14 }}>
                     <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>管理员任免</div>
                     {requests.map((r) => (
-                      <div key={r.id} style={{ fontSize: 11, color: '#6b7280', display: 'flex', gap: 8, alignItems: 'center', marginBottom: 4 }}>
+                      <div key={r.id} style={{ fontSize: 11, color: 'var(--text-secondary)', display: 'flex', gap: 8, alignItems: 'center', marginBottom: 4 }}>
                         <span>{r.by_nick || '管理员'} 提议 {r.nick || r.device_code} 为管理员</span>
                         {r.status === 'pending' ? (
                           <>
@@ -1969,27 +1969,27 @@ renderBody={(s) => {
                 )}
 
                 {has('approve') && (
-                  <div style={{ marginTop: 18, borderTop: '1px solid #eee', paddingTop: 12 }}>
+                  <div style={{ marginTop: 18, borderTop: '1px solid var(--surface-sunken)', paddingTop: 12 }}>
                     <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>单次 / 单材料授权</div>
-                    <div style={{ fontSize: 11, color: '#8a8f98', marginBottom: 8 }}>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 8 }}>
                       在长期角色之外临时放权：可限定某几份材料，或用一次就失效。授权用完、过期或被撤销后立即失效。
                     </div>
                     {grants.length > 0 && (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 10 }}>
                         {grants.map((g) => (
-                          <div key={g.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, border: '1px solid #eee', borderRadius: 6, padding: '5px 8px' }}>
+                          <div key={g.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, border: '1px solid var(--surface-sunken)', borderRadius: 6, padding: '5px 8px' }}>
                             <span style={{ minWidth: 80 }}>{g.nick || g.device_code}</span>
-                            <span style={{ color: '#245c9c' }}>{g.caps.map((c) => CAP_LABELS[c] || c).join('、')}</span>
-                            <span style={{ color: '#6b7280', flex: 1 }}>
+                            <span style={{ color: 'var(--primary)' }}>{g.caps.map((c) => CAP_LABELS[c] || c).join('、')}</span>
+                            <span style={{ color: 'var(--text-secondary)', flex: 1 }}>
                               {g.scope === 'material' ? `仅 ${g.material_ids.length} 份材料` : '群内全部材料'}
                               {g.uses ? ` · ${g.used}/${g.uses} 次` : ' · 不限次数'}
                               {g.expires_at ? ` · ${fmtTime(g.expires_at)} 到期` : ''}
                             </span>
-                            <span style={{ color: g.revoked ? '#b00020' : g.uses && g.used >= g.uses ? '#a16207' : '#2e7d32' }}>
+                            <span style={{ color: g.revoked ? 'var(--danger)' : g.uses && g.used >= g.uses ? 'var(--warning)' : 'var(--success)' }}>
                               {g.revoked ? '已撤销' : g.uses && g.used >= g.uses ? '已用完' : '生效中'}
                             </span>
                             {!g.revoked && (
-                              <button onClick={() => void onRevokeGrant(g.id)} style={{ fontSize: 10, padding: '1px 6px', color: '#b00020' }}>
+                              <button onClick={() => void onRevokeGrant(g.id)} style={{ fontSize: 10, padding: '1px 6px', color: 'var(--danger)' }}>
                                 撤销
                               </button>
                             )}
@@ -2062,11 +2062,11 @@ renderBody={(s) => {
               <div>
                 <div className="seg-nav" style={{ display: 'flex', gap: 4, marginBottom: 10 }}>
                   <button className={prView === 'review' ? 'on' : ''} onClick={() => { setPrView('review'); setProposalSel([]) }}
-                    style={{ fontSize: 12, padding: '4px 12px', borderRadius: 4, cursor: 'pointer', border: '1px solid ' + (prView === 'review' ? '#8ab4f8' : '#ddd'), background: prView === 'review' ? '#eef5ff' : '#fff', color: prView === 'review' ? '#245c9c' : '#666' }}>
+                    style={{ fontSize: 12, padding: '4px 12px', borderRadius: 4, cursor: 'pointer', border: '1px solid ' + (prView === 'review' ? 'var(--primary-line)' : 'var(--line-strong)'), background: prView === 'review' ? 'var(--info-soft)' : 'var(--surface)', color: prView === 'review' ? 'var(--primary)' : 'var(--text-secondary)' }}>
                     待我审批{reviewProposals.filter((p) => p.status === 'pending' || p.status === 'conflict').length > 0 ? ` (${reviewProposals.filter((p) => p.status === 'pending' || p.status === 'conflict').length})` : ''}
                   </button>
                   <button className={prView === 'mine' ? 'on' : ''} onClick={() => { setPrView('mine'); setProposalSel([]) }}
-                    style={{ fontSize: 12, padding: '4px 12px', borderRadius: 4, cursor: 'pointer', border: '1px solid ' + (prView === 'mine' ? '#8ab4f8' : '#ddd'), background: prView === 'mine' ? '#eef5ff' : '#fff', color: prView === 'mine' ? '#245c9c' : '#666' }}>
+                    style={{ fontSize: 12, padding: '4px 12px', borderRadius: 4, cursor: 'pointer', border: '1px solid ' + (prView === 'mine' ? 'var(--primary-line)' : 'var(--line-strong)'), background: prView === 'mine' ? 'var(--info-soft)' : 'var(--surface)', color: prView === 'mine' ? 'var(--primary)' : 'var(--text-secondary)' }}>
                     我提交的 PR{myProposals.filter((p) => p.status === 'pending' || p.status === 'conflict').length > 0 ? ` (${myProposals.filter((p) => p.status === 'pending' || p.status === 'conflict').length})` : ''}
                   </button>
                 </div>
@@ -2104,12 +2104,12 @@ renderBody={(s) => {
                   </div>
                 )}
                 {visibleProposals.length === 0 ? (
-                  <div style={{ fontSize: 12, color: '#999' }}>{prView === 'mine' ? '你还没有提交过 PR。' : '没有待你审批的提案。'}</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{prView === 'mine' ? '你还没有提交过 PR。' : '没有待你审批的提案。'}</div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     {visibleProposals.map((p) => (
-                      <div key={p.id} style={{ border: '1px solid #eee', borderRadius: 8, padding: 8 }}>
-                        <div style={{ fontSize: 11, color: '#8a8f98', marginBottom: 4, display: 'flex', gap: 6, alignItems: 'center' }}>
+                      <div key={p.id} style={{ border: '1px solid var(--surface-sunken)', borderRadius: 8, padding: 8 }}>
+                        <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4, display: 'flex', gap: 6, alignItems: 'center' }}>
                           {(p.status === 'pending' || p.status === 'conflict') && has('merge') && (
                             <input
                               type="checkbox"
@@ -2124,16 +2124,16 @@ renderBody={(s) => {
                           )}
                           <span>
                             第 {p.index + 1} 句 · {p.by || p.by_device} · {fmtTime(p.created_at)} ·{' '}
-                            {p.kind === 'delete' && <span style={{ color: '#b00020', marginRight: 4 }}>[删除]</span>}
-                            <span style={{ color: p.status === 'conflict' ? '#b00020' : p.status === 'accepted' ? '#1e7e34' : p.status === 'rejected' ? '#999' : '#8a5a00' }}>
+                            {p.kind === 'delete' && <span style={{ color: 'var(--danger)', marginRight: 4 }}>[删除]</span>}
+                            <span style={{ color: p.status === 'conflict' ? 'var(--danger)' : p.status === 'accepted' ? 'var(--success)' : p.status === 'rejected' ? 'var(--text-muted)' : 'var(--warning)' }}>
                               {p.status === 'pending' ? '待合并' : p.status === 'accepted' ? '已合并' : p.status === 'rejected' ? '已拒绝' : '有冲突'}
                             </span>
                           </span>
                         </div>
-                        <div style={{ fontSize: 12, color: '#b00020', textDecoration: 'line-through', lineHeight: 1.6 }}>{p.before}</div>
-                        {p.kind !== 'delete' && <div style={{ fontSize: 12, color: '#1e7e34', lineHeight: 1.6 }}>{p.after}</div>}
+                        <div style={{ fontSize: 12, color: 'var(--danger)', textDecoration: 'line-through', lineHeight: 1.6 }}>{p.before}</div>
+                        {p.kind !== 'delete' && <div style={{ fontSize: 12, color: 'var(--success)', lineHeight: 1.6 }}>{p.after}</div>}
                         {p.conflict_text && (
-                          <div style={{ fontSize: 11, color: '#8a5a00', marginTop: 3 }}>当前正文已变为：{p.conflict_text}</div>
+                          <div style={{ fontSize: 11, color: 'var(--warning)', marginTop: 3 }}>当前正文已变为：{p.conflict_text}</div>
                         )}
                         {(p.status === 'pending' || p.status === 'conflict') && has('merge') && (
                           <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
@@ -2155,27 +2155,27 @@ renderBody={(s) => {
             {/* ---- 播放审批 ---- */}
             {tab === 'approvals' && (
               <div>
-                <div style={{ fontSize: 12, color: '#8a8f98', marginBottom: 8 }}>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 8 }}>
                   只读端不保存副本、看不到音频直链；申请获批后才能播放整段录音。
                 </div>
                 {approvals.length === 0 ? (
-                  <div style={{ fontSize: 12, color: '#999' }}>还没有播放申请。</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>还没有播放申请。</div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                     {approvals.map((a) => {
                       const material = materials.find((m) => m.id === a.material_id)
                       return (
-                        <div key={a.id} style={{ border: '1px solid #eee', borderRadius: 8, padding: 8, fontSize: 11 }}>
+                        <div key={a.id} style={{ border: '1px solid var(--surface-sunken)', borderRadius: 8, padding: 8, fontSize: 11 }}>
                           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                             <span style={{ fontSize: 12 }}>{a.nick || a.device_code}</span>
-                            <span style={{ color: '#8a8f98' }}>{material?.name || a.material_id}</span>
-                            <span style={{ color: '#8a8f98' }}>
+                            <span style={{ color: 'var(--text-muted)' }}>{material?.name || a.material_id}</span>
+                            <span style={{ color: 'var(--text-muted)' }}>
                               {a.mode === 'burn' ? '听完即毁' : a.mode === 'permanent' ? '长期' : `限时 ${a.days} 天`}
                             </span>
-                            <span style={{ color: a.status === 'approved' ? '#1e7e34' : a.status === 'pending' ? '#8a5a00' : '#999' }}>
+                            <span style={{ color: a.status === 'approved' ? 'var(--success)' : a.status === 'pending' ? 'var(--warning)' : 'var(--text-muted)' }}>
                               {a.status === 'approved' ? '已批准' : a.status === 'pending' ? '待批' : a.status === 'used' ? '已用完' : '已拒绝'}
                             </span>
-                            <span style={{ marginLeft: 'auto', color: '#8a8f98' }}>{fmtTime(a.requested_at)}</span>
+                            <span style={{ marginLeft: 'auto', color: 'var(--text-muted)' }}>{fmtTime(a.requested_at)}</span>
                             {a.status === 'pending' && has('approve') && (
                               <>
                                 <button onClick={() => void onDecideApproval(a.id, true)} style={{ fontSize: 10, padding: '1px 8px' }}>批准</button>
@@ -2183,7 +2183,7 @@ renderBody={(s) => {
                               </>
                             )}
                           </div>
-                          {a.expires_at && <div style={{ color: '#8a8f98', marginTop: 3 }}>有效期至 {fmtTime(a.expires_at)}</div>}
+                          {a.expires_at && <div style={{ color: 'var(--text-muted)', marginTop: 3 }}>有效期至 {fmtTime(a.expires_at)}</div>}
                         </div>
                       )
                     })}
@@ -2196,9 +2196,9 @@ renderBody={(s) => {
             {tab === 'access' && (
               <div>
                 {!has('members') ? (
-                  <div style={{ fontSize: 12, color: '#999' }}>访问留痕仅群主/管理员可见。</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>访问留痕仅群主/管理员可见。</div>
                 ) : access.length === 0 ? (
-                  <div style={{ fontSize: 12, color: '#999' }}>暂无记录。</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>暂无记录。</div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                     {access
@@ -2206,10 +2206,10 @@ renderBody={(s) => {
                       .reverse()
                       .slice(0, 200)
                       .map((a) => (
-                        <div key={a.id} style={{ fontSize: 11, color: '#6b7280', display: 'flex', gap: 8 }}>
-                          <span style={{ width: 92, flexShrink: 0, color: '#9aa1ab' }}>{fmtTime(a.at)}</span>
+                        <div key={a.id} style={{ fontSize: 11, color: 'var(--text-secondary)', display: 'flex', gap: 8 }}>
+                          <span style={{ width: 92, flexShrink: 0, color: 'var(--text-faint)' }}>{fmtTime(a.at)}</span>
                           <span style={{ width: 70, flexShrink: 0 }}>{a.nick || a.device_code}</span>
-                          <span style={{ width: 110, flexShrink: 0, color: '#245c9c' }}>{a.action}</span>
+                          <span style={{ width: 110, flexShrink: 0, color: 'var(--primary)' }}>{a.action}</span>
                           <span style={{ flex: 1 }}>{a.detail}</span>
                         </div>
                       ))}
@@ -2221,7 +2221,7 @@ renderBody={(s) => {
             {/* ---- 我的设备 ---- */}
             {tab === 'devices' && (
               <div>
-                <div style={{ fontSize: 12, color: '#6b7280', marginBottom: 6, lineHeight: 1.7 }}>
+                <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 6, lineHeight: 1.7 }}>
                   同一局域网内的设备会自动互相发现（UDP 广播），不经过任何中心服务器。
                   <br />
                   把每台设备都设成同一个<strong>个人码 + 代号</strong>，系统就会把它们认成“同一个人”，项目与录音自动同步——
@@ -2230,16 +2230,16 @@ renderBody={(s) => {
                 <div
                   style={{
                     fontSize: 12,
-                    color: '#245c9c',
-                    background: '#eef5ff',
-                    border: '1px solid #d5e5fb',
+                    color: 'var(--primary)',
+                    background: 'var(--info-soft)',
+                    border: '1px solid var(--info)',
                     borderRadius: 6,
                     padding: '7px 10px',
                     marginBottom: 12,
                   }}
                 >
                   我的个人码：<strong>{identity.device_code || '未设置'}</strong> · 我的代号：<strong>{identity.nick || '未设置'}</strong>
-                  <div style={{ fontSize: 11, color: '#6b7280', marginTop: 4 }}>
+                  <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 4 }}>
                     还没设好？在「设置」里改昵称与个人码。
                   </div>
                 </div>
@@ -2249,20 +2249,20 @@ renderBody={(s) => {
                   </button>
                 </div>
                 {peers.length === 0 ? (
-                  <div style={{ fontSize: 12, color: '#999' }}>暂未发现在线设备。</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>暂未发现在线设备。</div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                     {peers.map((p) => (
-                      <div key={p.key} style={{ display: 'flex', alignItems: 'center', gap: 10, border: '1px solid #eee', borderRadius: 6, padding: '7px 10px', fontSize: 12 }}>
+                      <div key={p.key} style={{ display: 'flex', alignItems: 'center', gap: 10, border: '1px solid var(--surface-sunken)', borderRadius: 6, padding: '7px 10px', fontSize: 12 }}>
                         <span style={{ minWidth: 90 }}>{p.nick || '未命名'}</span>
-                        <span style={{ color: '#8a8f98', minWidth: 80 }}>{p.device_code}</span>
-                        <span style={{ color: '#245c9c', flex: 1 }}>{p.base_url}</span>
-                        <span style={{ fontSize: 11, color: p.same_identity ? '#2e7d32' : '#6b7280' }}>
+                        <span style={{ color: 'var(--text-muted)', minWidth: 80 }}>{p.device_code}</span>
+                        <span style={{ color: 'var(--primary)', flex: 1 }}>{p.base_url}</span>
+                        <span style={{ fontSize: 11, color: p.same_identity ? 'var(--success)' : 'var(--text-secondary)' }}>
                           {p.same_identity ? '同一人的另一台设备' : '协作节点'}
                         </span>
-                        <span style={{ fontSize: 11, color: '#6b7280' }}>{p.groups.length} 个共享任务</span>
-                        <span style={{ fontSize: 11, color: p.online ? '#2e7d32' : '#b00020' }}>{p.online ? '在线' : '离线'}</span>
-                        <button onClick={() => void onRemovePeer(p.key)} style={{ fontSize: 10, padding: '1px 6px', color: '#b00020' }}>
+                        <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{p.groups.length} 个共享任务</span>
+                        <span style={{ fontSize: 11, color: p.online ? 'var(--success)' : 'var(--danger)' }}>{p.online ? '在线' : '离线'}</span>
+                        <button onClick={() => void onRemovePeer(p.key)} style={{ fontSize: 10, padding: '1px 6px', color: 'var(--danger)' }}>
                           移除
                         </button>
                       </div>
@@ -2272,10 +2272,10 @@ renderBody={(s) => {
 
                 {/* 广播被交换机拦截时才需要手工登记；默认完全不需要用户懂 IP。 */}
                 <details style={{ marginTop: 16 }}>
-                  <summary style={{ fontSize: 11, color: '#8a8f98', cursor: 'pointer' }}>
+                  <summary style={{ fontSize: 11, color: 'var(--text-muted)', cursor: 'pointer' }}>
                     高级：局域网广播被拦截时，手工登记一台设备
                   </summary>
-                  <div style={{ fontSize: 11, color: '#8a8f98', margin: '6px 0' }}>
+                  <div style={{ fontSize: 11, color: 'var(--text-muted)', margin: '6px 0' }}>
                     只有自动发现失败时才用；需要对方把自己的地址（形如 http://192.168.1.20:7850）发给你。
                   </div>
                   <div style={{ display: 'flex', gap: 6 }}>
@@ -2303,7 +2303,7 @@ renderBody={(s) => {
             <aside className={gridMode ? 'workspace-card' : undefined} style={{
               width: gridMode ? undefined : 220,
               gridColumn: gridMode ? 'span 1' : undefined,
-              flexShrink: 0, background: '#fff', border: '1px solid #e8ebf0',
+              flexShrink: 0, background: 'var(--surface)', border: '1px solid var(--line)',
               borderRadius: 12, padding: 12, display: 'flex', flexDirection: 'column',
               minHeight: 0, boxSizing: 'border-box',
             }}>
@@ -2314,25 +2314,25 @@ renderBody={(s) => {
                 <button onClick={() => setChatOpen(false)} title="折叠" aria-label="折叠群聊" style={{ ...ICON_BTN, width: 24, height: 24 }}>▾</button>
               </div>
               <div className="scroll-hidden" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
-                {chatMsgs.length === 0 && <div style={{ fontSize: 12, color: '#999', lineHeight: 1.6 }}>还没有消息。说点什么，或发个文件。</div>}
+                {chatMsgs.length === 0 && <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.6 }}>还没有消息。说点什么，或发个文件。</div>}
                 {chatMsgs.map((m) => {
                   const mine = m.by === chatMyDevice
                   return (
                     <div key={m.id} style={{ marginBottom: 10, display: 'flex', justifyContent: mine ? 'flex-end' : 'flex-start' }}>
-                      <div style={{ maxWidth: '92%', background: mine ? '#e8f0fe' : '#f4f6f8', borderRadius: 8, padding: '6px 9px', fontSize: 12, color: '#2b3138' }}>
-                        {!mine && <div style={{ fontSize: 10, color: '#8a8f98', marginBottom: 2 }}>{m.nick || m.by.slice(0, 6)}</div>}
+                      <div style={{ maxWidth: '92%', background: mine ? 'var(--primary-soft)' : 'var(--info-soft)', borderRadius: 8, padding: '6px 9px', fontSize: 12, color: 'var(--text)' }}>
+                        {!mine && <div style={{ fontSize: 10, color: 'var(--text-muted)', marginBottom: 2 }}>{m.nick || m.by.slice(0, 6)}</div>}
                         {m.kind === 'text' && <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{m.text}</div>}
                         {m.kind === 'file' && (
                           <a href={api.chatFileUrl(selected?.id || '', m.file_path, m.file_name)} target="_blank" rel="noreferrer"
-                            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#245c9c', textDecoration: 'none' }}>
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--primary)', textDecoration: 'none' }}>
                             <DownloadIcon size={13} />
                             <span>{m.file_name}</span>
-                            <span style={{ fontSize: 10, color: '#8a8f98' }}>{Math.round(m.file_size / 1024)}KB</span>
+                            <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{Math.round(m.file_size / 1024)}KB</span>
                           </a>
                         )}
                         {m.kind === 'material' && (
-                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: '#245c9c' }}>
-                            <span style={{ fontSize: 10, border: '1px solid #8ab4f8', borderRadius: 4, padding: '0 4px' }}>材料</span>
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--primary)' }}>
+                            <span style={{ fontSize: 10, border: '1px solid var(--primary-line)', borderRadius: 4, padding: '0 4px' }}>材料</span>
                             <span>{m.text || '一份材料'}</span>
                           </div>
                         )}
@@ -2343,7 +2343,7 @@ renderBody={(s) => {
                 <div ref={chatEndRef} />
               </div>
               {/* 灌材料入口：材料从工作区有意识灌入，这里只告诉用户去哪灌 */}
-              <div style={{ fontSize: 11, color: '#8a8f98', margin: '6px 0 4px', lineHeight: 1.5 }}>
+              <div style={{ fontSize: 11, color: 'var(--text-muted)', margin: '6px 0 4px', lineHeight: 1.5 }}>
                 材料请在左侧「材料」区从工作区灌入；灌入后可在这里发一条提示。
               </div>
               <div style={{ display: 'flex', gap: 5, alignItems: 'center', marginTop: 4 }}>
@@ -2355,7 +2355,7 @@ renderBody={(s) => {
                 />
                 <button onClick={() => chatFileRef.current?.click()} disabled={chatSending} title="发文件" aria-label="发文件" style={{ ...ICON_BTN, width: 28, height: 28 }}><UploadIcon size={13} /></button>
                 {materialView && (
-                  <button onClick={() => void sendMaterialCard()} disabled={chatSending} title="把当前材料提示到群里" aria-label="分享材料提示" style={{ ...ICON_BTN, width: 28, height: 28, color: '#245c9c' }}>⊕</button>
+                  <button onClick={() => void sendMaterialCard()} disabled={chatSending} title="把当前材料提示到群里" aria-label="分享材料提示" style={{ ...ICON_BTN, width: 28, height: 28, color: 'var(--primary)' }}>⊕</button>
                 )}
                 <input
                   value={chatDraft}
@@ -2363,7 +2363,7 @@ renderBody={(s) => {
                   onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void sendChat() } }}
                   placeholder="说点什么…"
                   disabled={chatSending}
-                  style={{ flex: 1, minWidth: 0, fontSize: 12, padding: '5px 7px', border: '1px solid #e3e6ea', borderRadius: 6 }}
+                  style={{ flex: 1, minWidth: 0, fontSize: 12, padding: '5px 7px', border: '1px solid var(--line)', borderRadius: 6 }}
                 />
               </div>
             </aside>
@@ -2371,7 +2371,7 @@ renderBody={(s) => {
             <button
               onClick={() => setChatOpen(true)}
               title="展开群聊" aria-label="展开群聊"
-              style={{ ...ICON_BTN, width: 30, flexShrink: 0, alignSelf: 'stretch', minHeight: 60, color: '#245c9c' }}
+              style={{ ...ICON_BTN, width: 30, flexShrink: 0, alignSelf: 'stretch', minHeight: 60, color: 'var(--primary)' }}
             >▸</button>
           )}
         </div>
@@ -2381,7 +2381,7 @@ renderBody={(s) => {
       {settingsOpen && (
         <div style={{ position: 'fixed', inset: 0, zIndex: 80, background: 'rgba(16,24,40,.35)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}
           onClick={() => setSettingsOpen(false)}>
-          <div style={{ background: '#fff', borderRadius: 12, border: '1px solid #e8ebf0', padding: '18px 20px', width: 360, maxWidth: '100%' }}
+          <div style={{ background: 'var(--surface)', borderRadius: 12, border: '1px solid var(--line)', padding: '18px 20px', width: 360, maxWidth: '100%' }}
             onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', alignItems: 'center', marginBottom: 14 }}>
               <span style={{ fontSize: 15, fontWeight: 600 }}>群聊设置</span>
@@ -2391,10 +2391,10 @@ renderBody={(s) => {
             {selected && (
               <button
                 onClick={() => void navigator.clipboard?.writeText(selected.code)}
-                style={{ width: '100%', textAlign: 'left', fontSize: 13, padding: '10px 12px', border: '1px solid #c7d7f2', borderRadius: 8, background: '#f5f9ff', cursor: 'pointer', color: '#245c9c', marginBottom: 12 }}
+                style={{ width: '100%', textAlign: 'left', fontSize: 13, padding: '10px 12px', border: '1px solid var(--info-line)', borderRadius: 8, background: 'var(--info-soft)', cursor: 'pointer', color: 'var(--info)', marginBottom: 12 }}
               >
                 <div style={{ fontWeight: 500 }}>配对码 {selected.code}</div>
-                <div style={{ fontSize: 11, color: '#8a8f98', marginTop: 3 }}>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 3 }}>
                   {selected.code_expires_at ? `${fmtTime(selected.code_expires_at)} 前有效 · ` : ''}点击复制，用于邀请新成员
                 </div>
               </button>
@@ -2402,8 +2402,8 @@ renderBody={(s) => {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {([['members', '成员与权限'], ['access', '访问留痕'], ['devices', '我的设备']] as const).map(([key, label]) => (
                 <button key={key} onClick={() => { setTab(key); setSettingsOpen(false) }}
-                  style={{ display: 'flex', alignItems: 'center', fontSize: 13, padding: '9px 12px', border: '1px solid #e3e6ea', borderRadius: 8, background: '#fff', cursor: 'pointer', color: '#3b4250' }}>
-                  <span style={{ flex: 1, textAlign: 'left' }}>{label}</span><span style={{ color: '#9aa0a6' }}>→</span>
+                  style={{ display: 'flex', alignItems: 'center', fontSize: 13, padding: '9px 12px', border: '1px solid var(--line)', borderRadius: 8, background: 'var(--surface)', cursor: 'pointer', color: 'var(--text)' }}>
+                  <span style={{ flex: 1, textAlign: 'left' }}>{label}</span><span style={{ color: 'var(--text-muted)' }}>→</span>
                 </button>
               ))}
             </div>
@@ -2444,7 +2444,7 @@ function RoleEditor({
   }
 
   return (
-    <div style={{ border: '1px solid #eee', borderRadius: 8, padding: 8, marginBottom: 8 }}>
+    <div style={{ border: '1px solid var(--surface-sunken)', borderRadius: 8, padding: 8, marginBottom: 8 }}>
       <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 6 }}>
         <input
           value={name}
@@ -2452,14 +2452,14 @@ function RoleEditor({
           style={{ fontSize: 12, width: 110 }}
           placeholder="角色名"
         />
-        <span style={{ fontSize: 10, color: '#9aa1ab' }}>{roleKey}</span>
+        <span style={{ fontSize: 10, color: 'var(--text-faint)' }}>{roleKey}</span>
         <button disabled={busy} onClick={() => onSave(name, caps)} style={{ fontSize: 10, padding: '2px 8px', marginLeft: 'auto' }}>
           保存
         </button>
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px' }}>
         {Object.keys(CAP_LABELS).map((cap) => (
-          <label key={cap} style={{ fontSize: 11, color: '#6b7280', display: 'flex', gap: 3, alignItems: 'center' }}>
+          <label key={cap} style={{ fontSize: 11, color: 'var(--text-secondary)', display: 'flex', gap: 3, alignItems: 'center' }}>
             <input type="checkbox" checked={caps.includes(cap)} onChange={() => toggle(cap)} />
             {CAP_LABELS[cap]}
           </label>

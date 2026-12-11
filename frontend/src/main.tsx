@@ -16,7 +16,7 @@ async function uninstallBrowserData(): Promise<boolean> {
   if (!params.has('uninstall')) return false
   const root = document.getElementById('root')
   if (!root) return true
-  root.innerHTML = '<div style="padding:40px;font:14px/1.8 system-ui;color:#333">正在清除浏览器本地数据…</div>'
+  root.innerHTML = '<div style="padding:40px;font:14px/1.8 system-ui;color:var(--text)">正在清除浏览器本地数据…</div>'
   try { localStorage.clear() } catch { /* 忽略 */ }
   try { sessionStorage.clear() } catch { /* 忽略 */ }
   try {
@@ -39,7 +39,7 @@ async function uninstallBrowserData(): Promise<boolean> {
     const regs = await navigator.serviceWorker?.getRegistrations?.() ?? []
     await Promise.all(regs.map((r) => r.unregister()))
   } catch { /* 忽略 */ }
-  root.innerHTML = '<div style="padding:40px;font:14px/1.8 system-ui;color:#333;max-width:520px">'
+  root.innerHTML = '<div style="padding:40px;font:14px/1.8 system-ui;color:var(--text);max-width:520px">'
     + '<div style="font-size:18px;font-weight:600;margin-bottom:12px">浏览器本地数据已清除</div>'
     + '<div>可以关闭此页面了。程序与数据由启动器文件夹里的卸载脚本负责删除。</div></div>'
   return true

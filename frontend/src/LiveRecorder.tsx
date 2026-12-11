@@ -268,7 +268,7 @@ export default function LiveRecorder({
           maxHeight: '88vh',
           display: 'flex',
           flexDirection: 'column',
-          background: '#fff',
+          background: 'var(--surface)',
           borderRadius: 14,
           padding: 22,
           boxShadow: '0 12px 40px rgba(16, 24, 40, 0.24)',
@@ -281,7 +281,7 @@ export default function LiveRecorder({
               width: 9,
               height: 9,
               borderRadius: 5,
-              background: status === 'recording' ? '#e53935' : '#c9ced6',
+              background: status === 'recording' ? 'var(--danger)' : 'var(--info-line)',
             }}
           />
           <h2 style={{ margin: 0, fontSize: 17, flex: 1 }}>实时录音</h2>
@@ -289,7 +289,7 @@ export default function LiveRecorder({
             {fmt(seconds)}
           </span>
         </div>
-        <p style={{ margin: '8px 0 0', fontSize: 12, color: '#8a8f98', lineHeight: 1.7 }}>
+        <p style={{ margin: '8px 0 0', fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.7 }}>
           {status === 'init' && '正在启动麦克风…'}
           {status === 'recording' &&
             `边说边转写${asrModel ? `（${asrModel}）` : ''}。停止后会按设置里的模型再精转一遍（稍慢）。`}
@@ -298,7 +298,7 @@ export default function LiveRecorder({
         </p>
 
         {error && (
-          <div style={{ marginTop: 10, fontSize: 12, color: '#b00020', background: '#fdecea', borderRadius: 6, padding: '8px 10px' }}>
+          <div style={{ marginTop: 10, fontSize: 12, color: 'var(--danger)', background: 'var(--danger-soft)', borderRadius: 6, padding: '8px 10px' }}>
             {error}
           </div>
         )}
@@ -312,20 +312,20 @@ export default function LiveRecorder({
             minHeight: 180,
             maxHeight: 380,
             overflowY: 'auto',
-            border: '1px solid #eef0f3',
+            border: '1px solid var(--surface-sunken)',
             borderRadius: 8,
             padding: 10,
-            background: '#fbfcfe',
+            background: 'var(--info-soft)',
           }}
         >
           {sentences.length === 0 ? (
-            <div style={{ color: '#b0b6c0', fontSize: 13, textAlign: 'center', marginTop: 60 }}>
+            <div style={{ color: 'var(--line-strong)', fontSize: 13, textAlign: 'center', marginTop: 60 }}>
               {status === 'recording' ? '开始说话吧，第一句识别出来后会显示在这里' : '等待录音…'}
             </div>
           ) : (
             sentences.map((s) => (
               <div key={s.id} style={{ display: 'flex', gap: 8, marginBottom: 6 }}>
-                <span style={{ fontSize: 11, color: '#b0b6c0', width: 44, flexShrink: 0, paddingTop: 2 }}>
+                <span style={{ fontSize: 11, color: 'var(--line-strong)', width: 44, flexShrink: 0, paddingTop: 2 }}>
                   {fmt(s.start_ms / 1000)}
                 </span>
                 {s.speaker && (
@@ -358,8 +358,8 @@ export default function LiveRecorder({
                 flex: 1,
                 fontSize: 13,
                 padding: '8px 16px',
-                background: '#e53935',
-                color: '#fff',
+                background: 'var(--danger)',
+                color: 'var(--surface)',
                 border: 'none',
                 borderRadius: 6,
                 cursor: 'pointer',
@@ -379,8 +379,8 @@ export default function LiveRecorder({
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                background: '#1f6feb',
-                color: '#fff',
+                background: 'var(--primary)',
+                color: 'var(--surface)',
                 border: 'none',
                 borderRadius: 6,
                 cursor: 'pointer',

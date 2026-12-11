@@ -446,7 +446,7 @@ export function useCodingSession(
           boxShadow: inPending
             ? 'inset 0 0 0 2px rgba(37, 99, 235, 0.5)'
             : isActive
-              ? `inset 0 0 0 1px ${codes[0]?.color || '#5b4bcc'}`
+              ? `inset 0 0 0 1px ${codes[0]?.color || 'var(--info)'}`
               : undefined,
           cursor: unique.length && onClickCoding ? 'pointer' : 'text',
         }

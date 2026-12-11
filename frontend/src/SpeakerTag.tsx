@@ -23,9 +23,9 @@ export default function SpeakerTag({
   const tone = speaker ? speakerColor(speaker, order) : null
   const style = {
     fontSize: 11,
-    color: tone ? tone.fg : '#8a8f98',
-    background: tone ? tone.bg : '#f7f8fa',
-    border: tone ? `1px solid ${tone.border}` : '1px dashed #d7dce3',
+    color: tone ? tone.fg : 'var(--text-muted)',
+    background: tone ? tone.bg : 'var(--surface-sunken)',
+    border: tone ? `1px solid ${tone.border}` : '1px dashed var(--line-strong)',
     borderRadius: 4,
     padding: '1px 6px',
     alignSelf: 'flex-start' as const,

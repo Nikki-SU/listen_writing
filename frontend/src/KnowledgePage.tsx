@@ -241,19 +241,19 @@ export default function KnowledgePage({
     setNotice('正在停止…')
   }
 
-  const card: React.CSSProperties = { border: '1px solid #e8ebf0', borderRadius: 12, background: '#fff', padding: 14, boxSizing: 'border-box' }
-  const btn: React.CSSProperties = { fontSize: 12, padding: '4px 10px', borderRadius: 6, border: '1px solid #e3e6ea', background: '#fff', cursor: 'pointer', color: '#3b4250' }
+  const card: React.CSSProperties = { border: '1px solid var(--line)', borderRadius: 12, background: 'var(--surface)', padding: 14, boxSizing: 'border-box' }
+  const btn: React.CSSProperties = { fontSize: 12, padding: '4px 10px', borderRadius: 6, border: '1px solid var(--line)', background: 'var(--surface)', cursor: 'pointer', color: 'var(--text)' }
 
   return (
     <div style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: 'minmax(0,1fr) minmax(0,1.4fr)', gap: 12, padding: '0 12px 12px', boxSizing: 'border-box' }}>
       <div style={{ ...card, overflow: 'auto', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
         <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 10 }}>知识库</div>
-        <div style={{ fontSize: 11, color: '#8a8f98', lineHeight: 1.6, marginBottom: 10 }}>
+        <div style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.6, marginBottom: 10 }}>
           库只有一份，项目只引用它。新增文档后，所有引用该库的项目立即可用。
         </div>
-        <div style={{ border: '1px solid #eef0f2', borderRadius: 8, padding: 8, marginBottom: 10 }}>
+        <div style={{ border: '1px solid var(--line-faint)', borderRadius: 8, padding: 8, marginBottom: 10 }}>
           <div style={{ fontSize: 11, fontWeight: 600, marginBottom: 4 }}>本地能力</div>
-          <div style={{ fontSize: 10, color: '#8a8f98', lineHeight: 1.7 }}>
+          <div style={{ fontSize: 10, color: 'var(--text-muted)', lineHeight: 1.7 }}>
             PDF 转换：{mineru?.available ? `已就绪${mineru.version ? ` v${mineru.version}` : ''}（${mineru.device}）`
               : mineru?.install.running ? `安装中 ${mineru.install.progress}%`
                 : mineru?.install.status === 'interrupted' ? '上次安装中断（设置 → 组件安装可续传）'
@@ -265,7 +265,7 @@ export default function KnowledgePage({
             <br />
             BM25 词法始终可用；未下载向量模型时只是召回弱一些。
           </div>
-          <div style={{ fontSize: 10, color: '#8a8f98', marginTop: 4 }}>
+          <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 4 }}>
             安装、重试与下载统一在「设置 → 组件安装」，这里只显示状态。
           </div>
           {onOpenSettings && (!mineru?.available || embedError || embedStatus?.models.some((m) => !m.ready)) && (
@@ -278,28 +278,28 @@ export default function KnowledgePage({
           )}
         </div>
         <div style={{ display: 'flex', gap: 6, marginBottom: 12 }}>
-          <input value={newLib} onChange={(e) => setNewLib(e.target.value)} placeholder="新建知识库名称" style={{ flex: 1, fontSize: 12, padding: '5px 8px', borderRadius: 6, border: '1px solid #d5dae2' }} />
+          <input value={newLib} onChange={(e) => setNewLib(e.target.value)} placeholder="新建知识库名称" style={{ flex: 1, fontSize: 12, padding: '5px 8px', borderRadius: 6, border: '1px solid var(--line-strong)' }} />
           <button onClick={() => void createLib()} style={btn}>新建</button>
         </div>
-        {libs.length === 0 && <div style={{ fontSize: 12, color: '#9aa0a6' }}>还没有知识库。先建一个，再导入文档。</div>}
+        {libs.length === 0 && <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>还没有知识库。先建一个，再导入文档。</div>}
         {libs.map((lib) => (
-          <div key={lib.id} style={{ border: '1px solid #eef0f2', borderRadius: 8, padding: 10, marginBottom: 8 }}>
+          <div key={lib.id} style={{ border: '1px solid var(--line-faint)', borderRadius: 8, padding: 10, marginBottom: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <span style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>{lib.name}</span>
-              <span style={{ fontSize: 10, color: '#8a8f98' }}>{lib.doc_count ?? 0} 文档 · {lib.chunk_count ?? 0} 块</span>
+              <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{lib.doc_count ?? 0} 文档 · {lib.chunk_count ?? 0} 块</span>
               <button onClick={() => void toggleRef(lib.id)} title={refs.includes(lib.id) ? '取消项目引用' : '项目引用此库'}
-                style={{ ...btn, fontSize: 11, padding: '2px 8px', background: refs.includes(lib.id) ? '#e8f0fe' : '#fff', color: refs.includes(lib.id) ? '#245c9c' : '#5b6472' }}>
+                style={{ ...btn, fontSize: 11, padding: '2px 8px', background: refs.includes(lib.id) ? 'var(--primary-soft)' : 'var(--surface)', color: refs.includes(lib.id) ? 'var(--primary)' : 'var(--text-secondary)' }}>
                 {refs.includes(lib.id) ? '已引用' : '引用'}
               </button>
             </div>
-            <div style={{ fontSize: 10, color: '#8a8f98', margin: '4px 0 8px' }}>
+            <div style={{ fontSize: 10, color: 'var(--text-muted)', margin: '4px 0 8px' }}>
               {lib.ref_count ? `被 ${lib.ref_count} 个项目引用 · ` : ''}{lib.embedding_model || '词法检索（embedding 留待增强）'}
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 6 }}>
               {(docs[lib.id] || []).map((d) => (
-                <span key={d.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, background: '#f5f7fa', borderRadius: 6, padding: '2px 6px' }}>
+                <span key={d.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, background: 'var(--info-soft)', borderRadius: 6, padding: '2px 6px' }}>
                   <span onClick={() => setPreview({ kb: lib.id, doc: d })} style={{ cursor: 'pointer' }} title={d.conversion}>{d.name}</span>
-                  <button onClick={() => void kbApi.deleteDocument(lib.id, d.id).then(reloadLibs)} style={{ border: 'none', background: 'transparent', color: '#b00020', cursor: 'pointer', fontSize: 11 }}>×</button>
+                  <button onClick={() => void kbApi.deleteDocument(lib.id, d.id).then(reloadLibs)} style={{ border: 'none', background: 'transparent', color: 'var(--danger)', cursor: 'pointer', fontSize: 11 }}>×</button>
                 </span>
               ))}
             </div>
@@ -333,19 +333,19 @@ export default function KnowledgePage({
         <div style={{ display: 'flex', gap: 6, marginBottom: 8, flexWrap: 'wrap', fontSize: 11 }}>
           {chats.map((c) => (
             <button key={c.id} onClick={() => void openChat(c.id)}
-              style={{ ...btn, fontSize: 11, background: activeChat?.id === c.id ? '#e8f0fe' : '#fff', color: activeChat?.id === c.id ? '#245c9c' : '#5b6472' }}>
+              style={{ ...btn, fontSize: 11, background: activeChat?.id === c.id ? 'var(--primary-soft)' : 'var(--surface)', color: activeChat?.id === c.id ? 'var(--primary)' : 'var(--text-secondary)' }}>
               {c.title}
             </button>
           ))}
         </div>
-        <div style={{ display: 'flex', gap: 12, marginBottom: 8, fontSize: 11, color: '#5b6472' }}>
+        <div style={{ display: 'flex', gap: 12, marginBottom: 8, fontSize: 11, color: 'var(--text-secondary)' }}>
           <label><input type="checkbox" checked={onlyEvidence} onChange={(e) => setOnlyEvidence(e.target.checked)} /> 仅依据材料/库</label>
           <label><input type="checkbox" checked={allLibs} onChange={(e) => setAllLibs(e.target.checked)} /> 全库检索</label>
         </div>
-        <div style={{ border: '1px solid #eef0f2', borderRadius: 8, padding: 8, marginBottom: 8 }}>
+        <div style={{ border: '1px solid var(--line-faint)', borderRadius: 8, padding: 8, marginBottom: 8 }}>
           <div style={{ fontSize: 11, fontWeight: 600, marginBottom: 4 }}>
             材料上下文（可选）
-            {materialVersion && <span style={{ color: '#8a5a00', fontWeight: 400, marginLeft: 6 }}>基于 v{materialVersion}</span>}
+            {materialVersion && <span style={{ color: 'var(--warning)', fontWeight: 400, marginLeft: 6 }}>基于 v{materialVersion}</span>}
           </div>
           <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
             <select value={materialRec} onChange={(e) => { setMaterialRec(e.target.value); if (e.target.value) void pickMaterial(e.target.value) }} style={{ fontSize: 11, flex: 1 }}>
@@ -363,58 +363,58 @@ export default function KnowledgePage({
               {groupMaterials.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
             </select>
           </div>
-          {streamRefs?.review_mode && <div style={{ fontSize: 10, color: '#b06a00', marginBottom: 4 }}>审查模式：仅带入阶段≥2脱敏稿</div>}
+          {streamRefs?.review_mode && <div style={{ fontSize: 10, color: 'var(--warning)', marginBottom: 4 }}>审查模式：仅带入阶段≥2脱敏稿</div>}
           <textarea value={material} onChange={(e) => setMaterial(e.target.value)} placeholder="粘贴要作为依据的材料片段（访谈稿/编码等）"
-            style={{ width: '100%', boxSizing: 'border-box', fontSize: 11, minHeight: 44, padding: 6, borderRadius: 6, border: '1px solid #e8ebf0', resize: 'vertical' }} />
+            style={{ width: '100%', boxSizing: 'border-box', fontSize: 11, minHeight: 44, padding: 6, borderRadius: 6, border: '1px solid var(--line)', resize: 'vertical' }} />
         </div>
-        <div style={{ flex: 1, minHeight: 120, overflow: 'auto', border: '1px solid #eef0f2', borderRadius: 8, padding: 10, marginBottom: 8 }}>
-          {!activeChat && <div style={{ fontSize: 12, color: '#9aa0a6', textAlign: 'center', paddingTop: 40 }}>选择项目后新建或打开一个对话</div>}
+        <div style={{ flex: 1, minHeight: 120, overflow: 'auto', border: '1px solid var(--line-faint)', borderRadius: 8, padding: 10, marginBottom: 8 }}>
+          {!activeChat && <div style={{ fontSize: 12, color: 'var(--text-muted)', textAlign: 'center', paddingTop: 40 }}>选择项目后新建或打开一个对话</div>}
           {activeChat && activeChat.messages.length === 0 && !streamDraft && !asking && (
-            <div style={{ fontSize: 12, color: '#9aa0a6', textAlign: 'center', paddingTop: 40 }}>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', textAlign: 'center', paddingTop: 40 }}>
               还没有消息。在下面问第一个问题吧。
             </div>
           )}
           {activeChat?.messages.map((m, i) => (
-            <div key={i} style={{ marginBottom: 12, padding: 8, borderRadius: 8, background: m.role === 'user' ? '#eef4ff' : '#f7f9fc' }}>
-              <div style={{ fontSize: 11, color: '#8a8f98', marginBottom: 4 }}>{m.role === 'user' ? '我' : '助手'}{m.context_chars ? ` · 依据 ${m.context_chars} 字` : ''}</div>
+            <div key={i} style={{ marginBottom: 12, padding: 8, borderRadius: 8, background: m.role === 'user' ? 'var(--primary-soft)' : 'var(--surface-sunken)' }}>
+              <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>{m.role === 'user' ? '我' : '助手'}{m.context_chars ? ` · 依据 ${m.context_chars} 字` : ''}</div>
               <div style={{ fontSize: 13 }}>{m.role === 'user' ? m.text : renderMd(m.text)}</div>
               {m.refs && m.refs.length > 0 && (
-                <div style={{ marginTop: 8, borderTop: '1px dashed #d5dae2', paddingTop: 6 }}>
-                  {m.refs.map((r) => <div key={r.tag} style={{ fontSize: 10, color: '#8a8f98', marginBottom: 3 }}>
-                    <b style={{ color: r.kind === 'kb' ? '#245c9c' : '#b06a00' }}>[{r.tag}]</b> {r.doc_name || r.title || r.kind}：{r.text.slice(0, 70)}…
+                <div style={{ marginTop: 8, borderTop: '1px dashed var(--line-strong)', paddingTop: 6 }}>
+                  {m.refs.map((r) => <div key={r.tag} style={{ fontSize: 10, color: 'var(--text-muted)', marginBottom: 3 }}>
+                    <b style={{ color: r.kind === 'kb' ? 'var(--primary)' : 'var(--warning)' }}>[{r.tag}]</b> {r.doc_name || r.title || r.kind}：{r.text.slice(0, 70)}…
                   </div>)}
                 </div>
               )}
             </div>
           ))}
-          {streamDraft && <div style={{ marginBottom: 12, padding: 8, borderRadius: 8, background: '#f7f9fc' }}>
-            <div style={{ fontSize: 11, color: '#8a8f98', marginBottom: 4 }}>助手 · 生成中…</div>
+          {streamDraft && <div style={{ marginBottom: 12, padding: 8, borderRadius: 8, background: 'var(--surface-sunken)' }}>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>助手 · 生成中…</div>
             <div style={{ fontSize: 13 }}>{renderMd(streamDraft)}</div>
           </div>}
-          {asking && !streamDraft && <div style={{ fontSize: 12, color: '#8a8f98' }}>正在检索与生成…</div>}
+          {asking && !streamDraft && <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>正在检索与生成…</div>}
           <div ref={bottomRef} />
         </div>
         <div style={{ display: 'flex', gap: 6 }}>
           <input value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void send() }}
-            placeholder="问点什么（会先找依据再作答）" style={{ flex: 1, fontSize: 12, padding: '6px 8px', borderRadius: 6, border: '1px solid #d5dae2' }} />
+            placeholder="问点什么（会先找依据再作答）" style={{ flex: 1, fontSize: 12, padding: '6px 8px', borderRadius: 6, border: '1px solid var(--line-strong)' }} />
           {asking ? (
-            <button onClick={stop} style={{ ...btn, background: '#b00020', color: '#fff', border: 'none' }}>停止</button>
+            <button onClick={stop} style={{ ...btn, background: 'var(--danger)', color: 'var(--surface)', border: 'none' }}>停止</button>
           ) : (
-            <button onClick={() => void send()} disabled={!activeChat || !input.trim()} style={{ ...btn, background: '#245c9c', color: '#fff', border: 'none' }}>发送</button>
+            <button onClick={() => void send()} disabled={!activeChat || !input.trim()} style={{ ...btn, background: 'var(--primary)', color: 'var(--surface)', border: 'none' }}>发送</button>
           )}
         </div>
-        {notice && <div onClick={() => setNotice('')} style={{ fontSize: 11, color: '#8a5a00', background: '#fff4e0', borderRadius: 6, padding: '5px 8px', marginTop: 8, cursor: 'pointer' }}>{notice}</div>}
+        {notice && <div onClick={() => setNotice('')} style={{ fontSize: 11, color: 'var(--warning)', background: 'var(--warning-soft)', borderRadius: 6, padding: '5px 8px', marginTop: 8, cursor: 'pointer' }}>{notice}</div>}
       </div>
 
       {preview && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.35)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }} onClick={() => setPreview(null)}>
-          <div onClick={(e) => e.stopPropagation()} style={{ width: 'min(720px,92vw)', maxHeight: '84vh', overflow: 'auto', background: '#fff', borderRadius: 12, padding: 18 }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ width: 'min(720px,92vw)', maxHeight: '84vh', overflow: 'auto', background: 'var(--surface)', borderRadius: 12, padding: 18 }}>
             <div style={{ display: 'flex', alignItems: 'center', marginBottom: 12 }}>
               <span style={{ fontSize: 14, fontWeight: 600, flex: 1 }}>{preview.doc.name}</span>
               <button onClick={() => setPreview(null)} style={btn}>关闭</button>
             </div>
-            <div style={{ fontSize: 11, color: '#8a8f98', marginBottom: 10 }}>{preview.doc.chunk_count} 块 · {preview.doc.char_count} 字 · {preview.doc.conversion}</div>
-            <iframe title="markdown-preview" src={kbApi.markdownUrl(preview.kb, preview.doc.id)} style={{ width: '100%', minHeight: 420, border: '1px solid #eef0f2', borderRadius: 8 }} />
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 10 }}>{preview.doc.chunk_count} 块 · {preview.doc.char_count} 字 · {preview.doc.conversion}</div>
+            <iframe title="markdown-preview" src={kbApi.markdownUrl(preview.kb, preview.doc.id)} style={{ width: '100%', minHeight: 420, border: '1px solid var(--line-faint)', borderRadius: 8 }} />
           </div>
         </div>
       )}

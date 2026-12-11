@@ -14,7 +14,7 @@ const ME = 'me'
 const STORAGE_PREFIX = 'lw_coding_store_v1_'
 
 /** 顶层四色：紫 / 蓝 / 青 / 琥珀；子码继承父码颜色。 */
-const CODE_COLORS = ['#5b4bcc', '#2f6fed', '#0f9d9d', '#c2760a']
+const CODE_COLORS = ['var(--info)', 'var(--info)', 'var(--success)', 'var(--warning)']
 
 const now = () => new Date().toISOString()
 

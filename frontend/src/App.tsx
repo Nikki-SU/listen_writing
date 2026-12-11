@@ -90,11 +90,11 @@ function statusLabel(status: string): string {
 /** 状态只用颜色说话：黄=待转写 / 蓝=转写中 / 红=失败 / 绿=完成。文字只在 hover 的 title 里。 */
 function statusColor(status: string): string {
   switch (status) {
-    case 'pending': return '#e8a317'
-    case 'transcribing': return '#245c9c'
-    case 'done': return '#34a853'
-    case 'error': return '#d93025'
-    default: return '#c4c7c9'
+    case 'pending': return 'var(--warning)'
+    case 'transcribing': return 'var(--primary)'
+    case 'done': return 'var(--success)'
+    case 'error': return 'var(--danger)'
+    default: return 'var(--line-strong)'
   }
 }
 
@@ -583,7 +583,7 @@ export default function App() {
   }
   if (health === 'checking') {
     return (
-      <div style={{ display: 'flex', height: '100vh', alignItems: 'center', justifyContent: 'center', color: '#8a8f98', fontSize: 14, background: '#f6f7f9' }}>
+      <div style={{ display: 'flex', height: '100vh', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)', fontSize: 14, background: 'var(--info-soft)' }}>
         正在连接本地后端…
       </div>
     )
@@ -595,7 +595,7 @@ export default function App() {
     ((upd === 'available' || upd === 'manual' || upd === 'error') && !updDismissed)
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: '#f6f7f9' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: 'var(--info-soft)' }}>
       {/* 后台模型准备进度：中文面板 + 进度条，不阻塞操作，不让用户盯黑窗口 */}
       {health === 'ok' && <PreflightPanel />}
       {blockingUpdate && (
@@ -621,8 +621,8 @@ export default function App() {
             gap: 12,
             padding: '8px 24px',
             fontSize: 13,
-            borderBottom: '1px solid #eee',
-            background: upd === 'error' ? '#fdecea' : '#fff8e1',
+            borderBottom: '1px solid var(--surface-sunken)',
+            background: upd === 'error' ? 'var(--danger-soft)' : 'var(--warning)',
           }}
         >
           <span style={{ flex: 1, lineHeight: 1.6 }}>
@@ -644,9 +644,9 @@ export default function App() {
             gap: 12,
             padding: '8px 24px',
             fontSize: 13,
-            borderBottom: '1px solid #f0c7c2',
-            background: '#fdecea',
-            color: '#8a1f11',
+            borderBottom: '1px solid var(--danger)',
+            background: 'var(--danger-soft)',
+            color: 'var(--danger)',
           }}
         >
           <span style={{ flex: 1, lineHeight: 1.6 }}>{rollbackWarn}</span>
@@ -657,7 +657,7 @@ export default function App() {
             onClick={() => setRollbackWarn('')}
             title="知道了"
             aria-label="关闭"
-            style={{ fontSize: 13, padding: '2px 8px', color: '#8a1f11', flexShrink: 0 }}
+            style={{ fontSize: 13, padding: '2px 8px', color: 'var(--danger)', flexShrink: 0 }}
           >
             ×
           </button>
@@ -885,33 +885,33 @@ export default function App() {
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14, maxWidth: 460, textAlign: 'center' }}>
                   {projects.length === 0 ? (
                     <>
-                      <div style={{ color: '#8a8f98', fontSize: 14, lineHeight: 1.8 }}>
+                      <div style={{ color: 'var(--text-muted)', fontSize: 14, lineHeight: 1.8 }}>
                         还没有项目。先新建一个项目，再往里添加录音或逐字稿。
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <span style={{ fontSize: 13, color: '#5b6472' }}>新建项目</span>
+                        <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>新建项目</span>
                         <ProjectCreator onCreate={onCreateProject} />
                       </div>
                     </>
                   ) : recordings.length === 0 ? (
                     <>
-                      <div style={{ color: '#8a8f98', fontSize: 14, lineHeight: 1.8 }}>
+                      <div style={{ color: 'var(--text-muted)', fontSize: 14, lineHeight: 1.8 }}>
                         这个项目还没有条目。可以上传录音、直接实时录音，或导入已有的逐字稿。
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
-                        <button onClick={() => fileInputRef.current?.click()} style={{ fontSize: 13, padding: '6px 14px', borderRadius: 8, border: '1px solid #d5dae2', background: '#fff', cursor: 'pointer' }}>
+                        <button onClick={() => fileInputRef.current?.click()} style={{ fontSize: 13, padding: '6px 14px', borderRadius: 8, border: '1px solid var(--line-strong)', background: 'var(--surface)', cursor: 'pointer' }}>
                           上传录音
                         </button>
-                        <button onClick={() => setLiveOpen(true)} style={{ fontSize: 13, padding: '6px 14px', borderRadius: 8, border: '1px solid #d5dae2', background: '#fff', cursor: 'pointer' }}>
+                        <button onClick={() => setLiveOpen(true)} style={{ fontSize: 13, padding: '6px 14px', borderRadius: 8, border: '1px solid var(--line-strong)', background: 'var(--surface)', cursor: 'pointer' }}>
                           实时录音
                         </button>
-                        <button onClick={() => setImportOpen(true)} style={{ fontSize: 13, padding: '6px 14px', borderRadius: 8, border: '1px solid #d5dae2', background: '#fff', cursor: 'pointer' }}>
+                        <button onClick={() => setImportOpen(true)} style={{ fontSize: 13, padding: '6px 14px', borderRadius: 8, border: '1px solid var(--line-strong)', background: 'var(--surface)', cursor: 'pointer' }}>
                           导入逐字稿
                         </button>
                       </div>
                     </>
                   ) : (
-                    <div style={{ color: '#aaa', fontSize: 14 }}>选择一条录音查看转写结果</div>
+                    <div style={{ color: 'var(--text-faint)', fontSize: 14 }}>选择一条录音查看转写结果</div>
                   )}
                 </div>
               </section>
@@ -1037,19 +1037,23 @@ function ProjectList({
           <span className="rail-head-label">项目</span>
           {projectCreator}
         </div>
-        <div style={{ color: '#8a8f98', fontSize: 13, lineHeight: 1.7 }}>
+        <div style={{ color: 'var(--text-muted)', fontSize: 13, lineHeight: 1.7 }}>
           还没有项目。点上面的 ＋ 新建一个，再上传录音或导入逐字稿。
         </div>
       </div>
     )
   }
 
+  // 删除按钮：默认中性灰，鼠标移到项目行上才显形并变红。
+  // 原来一直是红描边，一列项目里每行都挂着一个红框，看起来像满屏错误提示。
+  // 危险色应该只在「真的要删」的那一刻出现，平时不该抢注意力。
   const deleteBtn = (p: Project) => (
     <button
       onClick={(e) => { e.stopPropagation(); onDelete(p.id) }}
       title="删除项目（连同其下所有条目与版本）"
       aria-label="删除项目"
-      style={{ ...ICON_BTN, width: 22, height: 20, color: '#b00020', border: '1px solid #f0c9cc' }}
+      className="row-delete"
+      style={{ ...ICON_BTN, width: 26, height: 24 }}
     >
       <TrashIcon size={12} />
     </button>
@@ -1167,7 +1171,7 @@ function RecordingList({
   }
 
   if (recordings.length === 0) {
-    return <div style={{ color: '#aaa', fontSize: 13 }}>还没有条目，点上方图标新建</div>
+    return <div style={{ color: 'var(--text-faint)', fontSize: 13 }}>还没有条目，点上方图标新建</div>
   }
   return (
     <ul className="scroll-hidden" style={{ listStyle: 'none', margin: 0, padding: 0, overflowY: 'auto', flex: 1, minHeight: 0 }}>
@@ -1184,7 +1188,7 @@ function RecordingList({
               cursor: renaming ? 'default' : 'pointer',
               borderRadius: 6,
               fontSize: 13,
-              background: r.id === activeId ? '#e8f0fe' : 'transparent',
+              background: r.id === activeId ? 'var(--primary-soft)' : 'transparent',
               marginBottom: 2,
               display: 'flex',
               alignItems: 'center',
@@ -1232,7 +1236,7 @@ function RecordingList({
               }}
               title="分享到协作组"
               aria-label="分享到协作组"
-              style={{ ...ICON_BTN, width: 22, height: 20, color: '#245c9c' }}
+              style={{ ...ICON_BTN, width: 22, height: 20, color: 'var(--primary)' }}
             >
               <ShareIcon size={13} />
             </button>
@@ -1244,7 +1248,7 @@ function RecordingList({
                 }}
                 title="重命名"
                 aria-label="重命名"
-                style={{ ...ICON_BTN, width: 22, height: 20, color: '#5b6472' }}
+                style={{ ...ICON_BTN, width: 22, height: 20, color: 'var(--text-secondary)' }}
               >
                 <EditIcon size={12} />
               </button>
@@ -1256,7 +1260,7 @@ function RecordingList({
               }}
               title="删除这条材料"
               aria-label="删除这条材料"
-              style={{ ...ICON_BTN, width: 22, height: 20, color: '#b00020', border: '1px solid #f0d0d0' }}
+              style={{ ...ICON_BTN, width: 22, height: 20, color: 'var(--danger)', border: '1px solid var(--danger-line)' }}
             >
               <TrashIcon size={12} />
             </button>
@@ -2017,16 +2021,16 @@ function TranscriptPanel({
   if (transcribe.status === 'pending') {
     return (
       <div style={{ marginTop: 40, textAlign: 'center' }}>
-        <div style={{ fontSize: 14, color: '#555', marginBottom: 12 }}>
+        <div style={{ fontSize: 14, color: 'var(--text-secondary)', marginBottom: 12 }}>
           转写中 {transcribe.progress}%
         </div>
-        <div style={{ width: '60%', margin: '0 auto', height: 8, background: '#eee', borderRadius: 4 }}>
+        <div style={{ width: '60%', margin: '0 auto', height: 8, background: 'var(--surface-sunken)', borderRadius: 4 }}>
           <div
-            style={{ width: `${transcribe.progress}%`, height: 8, background: '#4285f4', borderRadius: 4 }}
+            style={{ width: `${transcribe.progress}%`, height: 8, background: 'var(--primary)', borderRadius: 4 }}
           />
         </div>
         {transcribe.progress < 5 && (
-          <p style={{ fontSize: 12, color: '#999', marginTop: 12 }}>
+          <p style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 12 }}>
             进度长时间停在 0% 通常是在下载语音模型（首次约 500MB），请保持启动窗口开启。
           </p>
         )}
@@ -2036,7 +2040,7 @@ function TranscriptPanel({
 
   if (transcribe.status === 'error') {
     return (
-      <div style={{ marginTop: 40, textAlign: 'center', color: '#b00020', fontSize: 14 }}>
+      <div style={{ marginTop: 40, textAlign: 'center', color: 'var(--danger)', fontSize: 14 }}>
         <div style={{ marginBottom: 12 }}>转写失败：{transcribe.error}</div>
         <button
           onClick={async () => {
@@ -2051,7 +2055,7 @@ function TranscriptPanel({
         >
           重新转写
         </button>
-        <p style={{ fontSize: 12, color: '#8a8f98', marginTop: 10 }}>
+        <p style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 10 }}>
           如果是模型缺失或下载失败，可先在「设置」里下载对应模型再重试。
         </p>
       </div>
@@ -2059,7 +2063,7 @@ function TranscriptPanel({
   }
 
   if (transcribe.status === 'done' && localSentences.length === 0) {
-    return <div style={{ marginTop: 40, textAlign: 'center', color: '#aaa' }}>未识别到任何句子</div>
+    return <div style={{ marginTop: 40, textAlign: 'center', color: 'var(--text-faint)' }}>未识别到任何句子</div>
   }
 
   return (
@@ -2067,9 +2071,9 @@ function TranscriptPanel({
       <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, minHeight: 0 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
           <h2 style={{ fontSize: 16, margin: 0 }}>{recording.name}</h2>
-          <span style={{ fontSize: 11, color: '#8a8f98' }}>{localSentences.length} 句</span>
+          <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{localSentences.length} 句</span>
           {version && (
-            <span style={{ fontSize: 11, color: '#6b7280', background: '#f1f3f5', borderRadius: 10, padding: '2px 8px' }}>
+            <span style={{ fontSize: 11, color: 'var(--text-secondary)', background: 'var(--info-soft)', borderRadius: 10, padding: '2px 8px' }}>
               v{version}
             </span>
           )}
@@ -2078,7 +2082,7 @@ function TranscriptPanel({
             <button
               onClick={() => void reparseRecording()}
               title="按最新规则重新解析这份逐字稿（不用重新导入文件）"
-              style={{ fontSize: 11, padding: '2px 8px', borderRadius: 6, border: '1px solid #d5dae2', background: '#fff', cursor: 'pointer', color: '#245c9c' }}
+              style={{ fontSize: 11, padding: '2px 8px', borderRadius: 6, border: '1px solid var(--line-strong)', background: 'var(--surface)', cursor: 'pointer', color: 'var(--primary)' }}
             >
               重新解析
             </button>
@@ -2103,7 +2107,7 @@ function TranscriptPanel({
             onClick={() => setShowHistory((v) => !v)}
             title={showHistory ? '收起版本历史' : '版本历史'}
             aria-label="版本历史"
-            style={{ ...ICON_BTN, background: showHistory ? '#eef5ff' : '#fff' }}
+            style={{ ...ICON_BTN, background: showHistory ? 'var(--info-soft)' : 'var(--surface)' }}
           >
             <HistoryIcon />
           </button>
@@ -2119,9 +2123,9 @@ function TranscriptPanel({
             style={{
               fontSize: 12,
               padding: '4px 10px',
-              background: polishOpen ? '#eef5ff' : '#fff',
-              border: `1px solid ${polishOpen ? '#8ab4f8' : '#ddd'}`,
-              color: llmReady === false ? '#999' : '#245c9c',
+              background: polishOpen ? 'var(--info-soft)' : 'var(--surface)',
+              border: `1px solid ${polishOpen ? 'var(--primary-line)' : 'var(--line-strong)'}`,
+              color: llmReady === false ? 'var(--text-muted)' : 'var(--primary)',
               borderRadius: 4,
               cursor: llmReady === false || llmDownloading ? 'not-allowed' : 'pointer',
             }}
@@ -2141,9 +2145,9 @@ function TranscriptPanel({
             style={{
               fontSize: 12,
               padding: '4px 10px',
-              background: '#fff',
-              border: '1px solid #ddd',
-              color: llmReady === false ? '#999' : '#245c9c',
+              background: 'var(--surface)',
+              border: '1px solid var(--line-strong)',
+              color: llmReady === false ? 'var(--text-muted)' : 'var(--primary)',
               borderRadius: 4,
               cursor:
                 llmReady === false || llmDownloading || transcribe.status !== 'done'
@@ -2168,9 +2172,9 @@ function TranscriptPanel({
               onClick={() => setRedactMode((v) => !v)}
               className="text-tool"
               style={{
-                background: redactMode ? '#fff4e0' : '#fff',
-                borderColor: redactMode ? '#f0b429' : '#ddd',
-                color: redactMode ? '#8a5a00' : '#555',
+                background: redactMode ? 'var(--warning-soft)' : 'var(--surface)',
+                borderColor: redactMode ? 'var(--warning)' : 'var(--line-strong)',
+                color: redactMode ? 'var(--warning)' : 'var(--text-secondary)',
               }}
               title="进入脱敏态：选中文字后点类别即可标记；导出时替换为占位符"
             >
@@ -2187,7 +2191,7 @@ function TranscriptPanel({
                 className="text-tool"
                 onClick={() => setSpeakerPanelOpen((v) => !v)}
                 title="新增 / 改名 / 并入发言人，或按音色重新识别"
-                style={speakerPanelOpen ? { background: '#eef5ff', borderColor: '#8ab4f8', color: '#245c9c' } : undefined}
+                style={speakerPanelOpen ? { background: 'var(--info-soft)', borderColor: 'var(--primary-line)', color: 'var(--primary)' } : undefined}
               >
                 发言人
               </button>
@@ -2199,7 +2203,7 @@ function TranscriptPanel({
                   setEditingId(null)
                 }}
                 title={mergeMode ? '退出合并' : '把被 ASR 切碎的连续句子合并成一句'}
-                style={mergeMode ? { background: '#eef5ff', borderColor: '#8ab4f8', color: '#245c9c' } : undefined}
+                style={mergeMode ? { background: 'var(--info-soft)', borderColor: 'var(--primary-line)', color: 'var(--primary)' } : undefined}
               >
                 {mergeMode ? '退出合并' : '合并句子'}
               </button>
@@ -2231,11 +2235,11 @@ function TranscriptPanel({
               gap: 8,
               marginBottom: 8,
               padding: '6px 10px',
-              border: '1px solid #d6e4f7',
-              background: '#f2f7ff',
+              border: '1px solid var(--info)',
+              background: 'var(--info)',
               borderRadius: 6,
               fontSize: 12,
-              color: '#245c9c',
+              color: 'var(--primary)',
             }}
           >
             <span style={{ flex: 1 }}>
@@ -2254,14 +2258,14 @@ function TranscriptPanel({
             {polishing ? (
               <button
                 onClick={() => void stopPolish()}
-                style={{ fontSize: 11, padding: '2px 8px', color: '#b00020' }}
+                style={{ fontSize: 11, padding: '2px 8px', color: 'var(--danger)' }}
               >
                 停止
               </button>
             ) : resegmenting ? (
               <button
                 onClick={() => void stopResegment()}
-                style={{ fontSize: 11, padding: '2px 8px', color: '#b00020' }}
+                style={{ fontSize: 11, padding: '2px 8px', color: 'var(--danger)' }}
               >
                 停止
               </button>
@@ -2273,9 +2277,9 @@ function TranscriptPanel({
           <div
             style={{
               fontSize: 12,
-              color: '#8a5a00',
-              background: '#fff8e6',
-              border: '1px solid #f0d9a8',
+              color: 'var(--warning)',
+              background: 'var(--warning)',
+              border: '1px solid var(--warning)',
               borderRadius: 6,
               padding: '6px 10px',
               marginBottom: 8,
@@ -2289,9 +2293,9 @@ function TranscriptPanel({
           <div
             style={{
               fontSize: 12,
-              color: '#245c9c',
-              background: '#eef5ff',
-              border: '1px solid #d5e5fb',
+              color: 'var(--primary)',
+              background: 'var(--info-soft)',
+              border: '1px solid var(--info)',
               borderRadius: 6,
               padding: '6px 10px',
               marginBottom: 8,
@@ -2306,9 +2310,9 @@ function TranscriptPanel({
           <div
             style={{
               fontSize: 12,
-              color: '#245c9c',
-              background: '#eef5ff',
-              border: '1px solid #d5e5fb',
+              color: 'var(--primary)',
+              background: 'var(--info-soft)',
+              border: '1px solid var(--info)',
               borderRadius: 6,
               padding: '6px 10px',
               marginBottom: 8,
@@ -2320,7 +2324,7 @@ function TranscriptPanel({
         )}
 
         {detail?.recording.source === 'transcript' ? (
-          <div style={{ fontSize: 11, color: '#8a8f98', background: '#f7f9fc', borderRadius: 6, padding: '6px 10px', marginBottom: 10 }}>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)', background: 'var(--surface-sunken)', borderRadius: 6, padding: '6px 10px', marginBottom: 10 }}>
             逐字稿条目（无音轨）· 时间戳与发言人保留，可正常编码与分析
           </div>
         ) : (
@@ -2334,7 +2338,7 @@ function TranscriptPanel({
         {redactMode && (
           <div style={{ marginBottom: 10, fontSize: 12 }}>
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
-              <span style={{ color: '#8a5a00' }}>脱敏类别：</span>
+              <span style={{ color: 'var(--warning)' }}>脱敏类别：</span>
               {categories
                 .filter((c) => c.enabled)
                 .map((c) => (
@@ -2345,16 +2349,16 @@ function TranscriptPanel({
                       fontSize: 12,
                       padding: '2px 10px',
                       borderRadius: 12,
-                      background: activeCat === c.id ? `${c.color}22` : '#fff',
-                      color: activeCat === c.id ? c.color : '#555',
-                      border: `1px solid ${activeCat === c.id ? c.color : '#ddd'}`,
+                      background: activeCat === c.id ? `${c.color}22` : 'var(--surface)',
+                      color: activeCat === c.id ? c.color : 'var(--text-secondary)',
+                      border: `1px solid ${activeCat === c.id ? c.color : 'var(--line-strong)'}`,
                     }}
                     title={c.placeholder}
                   >
                     {c.name}
                   </button>
                 ))}
-              <button onClick={openCategoryPanel} style={{ fontSize: 12, padding: '2px 10px', color: '#666' }}>
+              <button onClick={openCategoryPanel} style={{ fontSize: 12, padding: '2px 10px', color: 'var(--text-secondary)' }}>
                 {catPanel ? '收起类别管理' : '管理类别'}
               </button>
               <button
@@ -2365,21 +2369,21 @@ function TranscriptPanel({
                     ? 'AI 运行时未安装，请先运行启动器安装组件'
                     : '用本地 AI 找出敏感片段，确认后才写入'
                 }
-                style={{ fontSize: 12, padding: '2px 10px', color: llmReady === false ? '#aaa' : '#1f6feb' }}
+                style={{ fontSize: 12, padding: '2px 10px', color: llmReady === false ? 'var(--text-faint)' : 'var(--primary)' }}
               >
                 {aiSuggesting ? 'AI 识别中…' : 'AI 识别敏感信息'}
               </button>
-              <span style={{ color: '#9aa0a6' }}>选中文字即标记；点彩色文字移除</span>
+              <span style={{ color: 'var(--text-muted)' }}>选中文字即标记；点彩色文字移除</span>
             </div>
 
             {llmReady === false && (
-              <div style={{ marginTop: 6, fontSize: 11, color: '#b36b00' }}>
+              <div style={{ marginTop: 6, fontSize: 11, color: 'var(--warning)' }}>
                 AI 智能脱敏需要本地 AI 运行时（llama-cpp-python）：请重新运行一次启动器安装组件。
               </div>
             )}
 
             {aiError && (
-              <div style={{ marginTop: 6, fontSize: 11, color: aiSuggestions.length ? '#8a8f98' : '#b00020' }}>
+              <div style={{ marginTop: 6, fontSize: 11, color: aiSuggestions.length ? 'var(--text-muted)' : 'var(--danger)' }}>
                 {aiError}
               </div>
             )}
@@ -2388,17 +2392,17 @@ function TranscriptPanel({
               <div
                 style={{
                   marginTop: 8,
-                  border: '1px solid #f0d9a8',
-                  background: '#fffdf6',
+                  border: '1px solid var(--warning)',
+                  background: 'var(--warning)',
                   borderRadius: 8,
                   padding: 10,
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-                  <span style={{ fontSize: 12, color: '#8a5a00', fontWeight: 600 }}>
+                  <span style={{ fontSize: 12, color: 'var(--warning)', fontWeight: 600 }}>
                     AI 找到 {aiSuggestions.length} 处敏感信息
                   </span>
-                  <span style={{ fontSize: 11, color: '#a08a5a' }}>逐条确认后才会写入</span>
+                  <span style={{ fontSize: 11, color: 'var(--warning)' }}>逐条确认后才会写入</span>
                   <button
                     onClick={() => void acceptAiRedactions(aiSuggestions)}
                     style={{ marginLeft: 'auto', fontSize: 11, padding: '2px 8px' }}
@@ -2418,13 +2422,13 @@ function TranscriptPanel({
                       key={`${item.sentence_id}:${item.start}:${item.end}`}
                       style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}
                     >
-                      <span style={{ color: '#8a94a6', fontSize: 11, flexShrink: 0 }}>
+                      <span style={{ color: 'var(--text-muted)', fontSize: 11, flexShrink: 0 }}>
                         第 {item.index + 1} 句
                       </span>
-                      <span style={{ color: '#b00020', background: '#fdecea', borderRadius: 3, padding: '0 4px' }}>
+                      <span style={{ color: 'var(--danger)', background: 'var(--danger-soft)', borderRadius: 3, padding: '0 4px' }}>
                         {item.quote}
                       </span>
-                      <span style={{ color: '#8a8f98', fontSize: 11 }}>→ {item.placeholder}</span>
+                      <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>→ {item.placeholder}</span>
                       <button
                         onClick={() => void acceptAiRedactions([item])}
                         style={{ marginLeft: 'auto', fontSize: 11, padding: '1px 8px' }}
@@ -2455,7 +2459,7 @@ function TranscriptPanel({
             )}
 
             {catPanel && (
-              <div style={{ marginTop: 8, padding: 10, border: '1px solid #eceef1', borderRadius: 8, background: '#fafbfc' }}>
+              <div style={{ marginTop: 8, padding: 10, border: '1px solid var(--line)', borderRadius: 8, background: 'var(--surface-hover)' }}>
                 {catDraft.map((c, i) => (
                   <div key={c.id} style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 6 }}>
                     <input
@@ -2476,7 +2480,7 @@ function TranscriptPanel({
                       onChange={(e) => setCatDraft((list) => list.map((x, j) => (j === i ? { ...x, color: e.target.value } : x)))}
                       style={{ width: 30, height: 24, padding: 0, border: 'none', background: 'none' }}
                     />
-                    <label style={{ display: 'flex', alignItems: 'center', gap: 3, color: '#666', fontSize: 11 }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 3, color: 'var(--text-secondary)', fontSize: 11 }}>
                       <input
                         type="checkbox"
                         checked={c.enabled}
@@ -2487,7 +2491,7 @@ function TranscriptPanel({
                     <button
                       onClick={() => setCatDraft((list) => list.filter((_, j) => j !== i))}
                       disabled={catDraft.length <= 1}
-                      style={{ fontSize: 11, padding: '1px 8px', color: '#b00020' }}
+                      style={{ fontSize: 11, padding: '1px 8px', color: 'var(--danger)' }}
                     >
                       删除
                     </button>
@@ -2498,17 +2502,17 @@ function TranscriptPanel({
                     onClick={() =>
                       setCatDraft((list) => [
                         ...list,
-                        { id: `c${Date.now()}`, name: '', placeholder: '', color: '#0f766e', enabled: true },
+                        { id: `c${Date.now()}`, name: '', placeholder: '', color: 'var(--success)', enabled: true },
                       ])
                     }
                     style={{ fontSize: 12, padding: '3px 10px' }}
                   >
                     新增类别
                   </button>
-                  <button onClick={() => void saveCategories()} style={{ fontSize: 12, padding: '3px 12px', background: '#1f6feb', color: '#fff', border: 'none', borderRadius: 4 }}>
+                  <button onClick={() => void saveCategories()} style={{ fontSize: 12, padding: '3px 12px', background: 'var(--primary)', color: 'var(--surface)', border: 'none', borderRadius: 4 }}>
                     保存类别
                   </button>
-                  <span style={{ color: '#9aa0a6', fontSize: 11 }}>占位符留空时自动为 [类别名]；已有标记不受改名影响</span>
+                  <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>占位符留空时自动为 [类别名]；已有标记不受改名影响</span>
                 </div>
               </div>
             )}
@@ -2517,12 +2521,12 @@ function TranscriptPanel({
 
 
         {mergeMode && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, padding: '6px 10px', background: '#f5f8ff', border: '1px solid #d6e4ff', borderRadius: 6, fontSize: 12, flexWrap: 'wrap' }}>
-            <span style={{ color: '#666', fontSize: 11 }}>画笔</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, padding: '6px 10px', background: 'var(--primary-soft)', border: '1px solid var(--primary-line)', borderRadius: 6, fontSize: 12, flexWrap: 'wrap' }}>
+            <span style={{ color: 'var(--text-secondary)', fontSize: 11 }}>画笔</span>
             {([
-              { value: 1, label: '蓝', bg: '#1a73e8', fg: '#fff' },
-              { value: 0, label: '白', bg: '#fff', fg: '#666' },
-              { value: 2, label: '橙', bg: '#f59e0b', fg: '#fff' },
+              { value: 1, label: '蓝', bg: 'var(--primary)', fg: 'var(--surface)' },
+              { value: 0, label: '白', bg: 'var(--surface)', fg: 'var(--text-secondary)' },
+              { value: 2, label: '橙', bg: 'var(--warning)', fg: 'var(--surface)' },
             ] as const).map((o) => (
               <button
                 key={o.label}
@@ -2535,22 +2539,22 @@ function TranscriptPanel({
                   fontSize: 11,
                   padding: '2px 8px',
                   borderRadius: 12,
-                  border: '1px solid #ddd',
-                  background: '#fff',
-                  color: '#333',
+                  border: '1px solid var(--line-strong)',
+                  background: 'var(--surface)',
+                  color: 'var(--text)',
                   cursor: 'pointer',
-                  boxShadow: paintBrush === o.value ? '0 0 0 2px #1a73e8' : 'none',
+                  boxShadow: paintBrush === o.value ? '0 0 0 2px var(--primary)' : 'none',
                   fontWeight: paintBrush === o.value ? 600 : 400,
                 }}
               >
-                <span style={{ width: 12, height: 12, borderRadius: 3, background: o.bg, border: o.value === 0 ? '1px solid #ccc' : 'none', color: o.fg }} />
+                <span style={{ width: 12, height: 12, borderRadius: 3, background: o.bg, border: o.value === 0 ? '1px solid var(--line)' : 'none', color: o.fg }} />
                 {o.label}
               </button>
             ))}
-            <span style={{ color: '#1a73e8', fontWeight: 600, marginLeft: 6 }}>
+            <span style={{ color: 'var(--primary)', fontWeight: 600, marginLeft: 6 }}>
               {paintCount === 0 ? '尚未分组' : `${paintCount} 句已涂 · ${mergeableGroups.length} 组 · 可减少 ${mergeReducible} 句`}
             </span>
-            <span style={{ color: '#888', fontSize: 11 }}>点句子涂当前画笔颜色；蓝、橙各成一组，白色不合并</span>
+            <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>点句子涂当前画笔颜色；蓝、橙各成一组，白色不合并</span>
             <button
               onClick={() => setPaintColors({})}
               disabled={paintCount === 0}
@@ -2593,11 +2597,11 @@ function TranscriptPanel({
             const color = mergeMode ? paintColors[s.id] : undefined
             return {
               background: mergeMode
-                ? color === 1 ? '#eef4ff' : color === 2 ? '#fff4e6' : '#fff'
-                : active ? '#eef4ff' : 'transparent',
+                ? color === 1 ? 'var(--primary-soft)' : color === 2 ? 'var(--warning)' : 'var(--surface)'
+                : active ? 'var(--primary-soft)' : 'transparent',
               borderLeft: mergeMode
-                ? `3px solid ${color === 1 ? '#1a73e8' : color === 2 ? '#f59e0b' : 'transparent'}`
-                : active ? '3px solid #4285f4' : '3px solid transparent',
+                ? `3px solid ${color === 1 ? 'var(--primary)' : color === 2 ? 'var(--warning)' : 'transparent'}`
+                : active ? '3px solid var(--primary)' : '3px solid transparent',
             }
           }}
           renderBody={(s) => (
@@ -2629,7 +2633,7 @@ function TranscriptPanel({
                             <option value={draftSpeaker}>{draftSpeaker}</option>
                           )}
                         </select>
-                        <span style={{ fontSize: 11, color: '#aaa' }}>没有想要的？先在顶部「+ 新增发言人」</span>
+                        <span style={{ fontSize: 11, color: 'var(--text-faint)' }}>没有想要的？先在顶部「+ 新增发言人」</span>
                         <button onClick={() => void saveEdit(s)} style={{ fontSize: 12, padding: '3px 12px' }}>
                           保存
                         </button>
@@ -2659,7 +2663,7 @@ function TranscriptPanel({
                             startEdit(s)
                           }}
                           title="修改这一句"
-                          style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 24, height: 22, alignSelf: 'flex-start', color: '#666', flexShrink: 0, padding: 0 }}
+                          style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 24, height: 22, alignSelf: 'flex-start', color: 'var(--text-secondary)', flexShrink: 0, padding: 0 }}
                         >
                           <EditIcon />
                         </button>
@@ -2668,7 +2672,7 @@ function TranscriptPanel({
                         <button
                           onClick={(e) => { e.stopPropagation(); void handleDeleteSentence(s) }}
                           title="删除这一句"
-                          style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 24, height: 22, alignSelf: 'flex-start', color: '#b00020', flexShrink: 0, padding: 0, border: '1px solid #f0c9cc', borderRadius: 4, background: '#fff' }}
+                          style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 24, height: 22, alignSelf: 'flex-start', color: 'var(--danger)', flexShrink: 0, padding: 0, border: '1px solid var(--danger-line)', borderRadius: 4, background: 'var(--surface)' }}
                         >
                           ×
                         </button>
@@ -2811,8 +2815,8 @@ function VersionPanel({
   }
 
   return (
-    <aside style={{ width: 280, flexShrink: 0, borderLeft: '1px solid #eee', paddingLeft: 16, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-      <h3 style={{ fontSize: 13, margin: '0 0 10px', color: '#333' }}>版本历史</h3>
+    <aside style={{ width: 280, flexShrink: 0, borderLeft: '1px solid var(--surface-sunken)', paddingLeft: 16, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+      <h3 style={{ fontSize: 13, margin: '0 0 10px', color: 'var(--text)' }}>版本历史</h3>
       <ul className="scroll-hidden" style={{ listStyle: 'none', margin: 0, padding: 0, overflowY: 'auto', flex: 1, minHeight: 0 }}>
         {versions.map((v) => (
           <li
@@ -2820,27 +2824,27 @@ function VersionPanel({
             onClick={() => void open(v)}
             style={{
               padding: '8px 8px',
-              borderBottom: '1px solid #f0f0f0',
+              borderBottom: '1px solid var(--surface-sunken)',
               cursor: 'pointer',
-              background: selected?.version === v.version ? '#f5f8ff' : 'transparent',
+              background: selected?.version === v.version ? 'var(--primary-soft)' : 'transparent',
             }}
           >
             <div style={{ display: 'flex', gap: 6, alignItems: 'baseline' }}>
               <span style={{ fontSize: 13, fontWeight: 600 }}>v{v.version}</span>
-              <span style={{ fontSize: 11, color: '#888' }}>{STAGE_LABEL[v.stage] ?? `阶段 ${v.stage}`}</span>
+              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{STAGE_LABEL[v.stage] ?? `阶段 ${v.stage}`}</span>
               {v.version === version && (
-                <span style={{ fontSize: 10, color: '#1a73e8', marginLeft: 'auto' }}>当前</span>
+                <span style={{ fontSize: 10, color: 'var(--primary)', marginLeft: 'auto' }}>当前</span>
               )}
             </div>
-            <div style={{ fontSize: 12, color: '#555', marginTop: 3 }}>{v.message || '改动'}</div>
-            <div style={{ fontSize: 11, color: '#999', marginTop: 2 }}>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 3 }}>{v.message || '改动'}</div>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
               {v.author_nick || '本机'} · {fmtTime(v.timestamp)}
             </div>
           </li>
         ))}
       </ul>
       {selected && (
-        <div className="scroll-hidden" style={{ borderTop: '1px solid #eee', marginTop: 8, paddingTop: 8, maxHeight: '45%', overflowY: 'auto', flexShrink: 0 }}>
+        <div className="scroll-hidden" style={{ borderTop: '1px solid var(--surface-sunken)', marginTop: 8, paddingTop: 8, maxHeight: '45%', overflowY: 'auto', flexShrink: 0 }}>
           <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
             <button
               onClick={() => void saveExport(projectId, recordingId, 'md', selected.version, onError)}
@@ -2856,27 +2860,27 @@ function VersionPanel({
             </button>
           </div>
           {selected.diff.length === 0 ? (
-            <div style={{ fontSize: 12, color: '#999' }}>本版本为初始稿，无文字改动。</div>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>本版本为初始稿，无文字改动。</div>
           ) : (
             selected.diff.map((d, i) => {
               const before = typeof d.before === 'object' ? d.before : null
               const after = typeof d.after === 'object' ? d.after : null
               return (
                 <div key={i} style={{ fontSize: 12, marginBottom: 8, lineHeight: 1.6 }}>
-                  <div style={{ color: '#999', marginBottom: 2 }}>第 {d.index + 1} 句</div>
+                  <div style={{ color: 'var(--text-muted)', marginBottom: 2 }}>第 {d.index + 1} 句</div>
                   {d.kind === 'redaction' ? (
-                    <div style={{ color: '#8a5a00' }}>
+                    <div style={{ color: 'var(--warning)' }}>
                       脱敏（{d.category}）：{String(d.before ?? '')} → {String(d.after ?? '')}
                     </div>
                   ) : (
                     <>
                       {before?.speaker !== after?.speaker && (
-                        <div style={{ color: '#8a6d00' }}>
+                        <div style={{ color: 'var(--warning)' }}>
                           发言人：{before?.speaker || '未标注'} → {after?.speaker || '未标注'}
                         </div>
                       )}
-                      {before && <div style={{ color: '#b00020', textDecoration: 'line-through' }}>{before.text}</div>}
-                      {after && <div style={{ color: '#1e7e34' }}>{after.text}</div>}
+                      {before && <div style={{ color: 'var(--danger)', textDecoration: 'line-through' }}>{before.text}</div>}
+                      {after && <div style={{ color: 'var(--success)' }}>{after.text}</div>}
                     </>
                   )}
                 </div>

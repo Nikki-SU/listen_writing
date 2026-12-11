@@ -88,7 +88,7 @@ export default function StatsPanel({
     return { rows, maxCount, cooc, sentenceCount: sentenceIds.size, coverageRate: coverage(codings), members, mineAligned, unaligned, mode }
   }, [data, mode, sentences])
 
-  if (!view) return <div style={{ fontSize: 12, color: '#9aa0a6', paddingTop: 16, textAlign: 'center' }}>读取编码统计中…</div>
+  if (!view) return <div style={{ fontSize: 12, color: 'var(--text-muted)', paddingTop: 16, textAlign: 'center' }}>读取编码统计中…</div>
 
   return (
     <div>
@@ -99,8 +99,8 @@ export default function StatsPanel({
           ['文本覆盖率', `${view.coverageRate}%`],
           ['顶层码', view.rows.length],
         ].map(([label, val]) => (
-          <div key={String(label)} style={{ background: '#f7f9fc', borderRadius: 8, padding: 10 }}>
-            <div style={{ fontSize: 11, color: '#8a8f98' }}>{label}</div>
+          <div key={String(label)} style={{ background: 'var(--surface-sunken)', borderRadius: 8, padding: 10 }}>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{label}</div>
             <div style={{ fontSize: 20, fontWeight: 500, marginTop: 4 }}>{val}</div>
           </div>
         ))}
@@ -110,35 +110,35 @@ export default function StatsPanel({
       {view.rows.map((r) => (
         <div key={r.code.id} style={{ marginBottom: 8, display: 'flex', alignItems: 'center', gap: 8 }}>
           <span style={{ width: 90, flexShrink: 0, fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.code.name}</span>
-          <span style={{ flex: 1, height: 10, background: '#eef1f5', borderRadius: 5, overflow: 'hidden' }}>
-            <span style={{ display: 'block', height: '100%', width: `${Math.round((r.count / view.maxCount) * 100)}%`, background: r.code.color || '#7aa5d8' }} />
+          <span style={{ flex: 1, height: 10, background: 'var(--info-soft)', borderRadius: 5, overflow: 'hidden' }}>
+            <span style={{ display: 'block', height: '100%', width: `${Math.round((r.count / view.maxCount) * 100)}%`, background: r.code.color || 'var(--info)' }} />
           </span>
-          <span style={{ fontSize: 11, color: '#8a8f98', width: 20, textAlign: 'right' }}>{r.count}</span>
+          <span style={{ fontSize: 11, color: 'var(--text-muted)', width: 20, textAlign: 'right' }}>{r.count}</span>
         </div>
       ))}
 
       <div style={{ fontSize: 12, fontWeight: 600, margin: 14, marginBottom: 8 }}>常见共现（同一句）</div>
-      {view.cooc.length === 0 && <div style={{ fontSize: 11, color: '#9aa0a6' }}>暂无共现</div>}
-      {view.cooc.map((p) => <span key={p.names} style={{ display: 'inline-block', fontSize: 11, background: '#eef4ff', color: '#245c9c', borderRadius: 12, padding: '3px 9px', margin: '0 6px 6px 0' }}>{p.names} · {p.count}</span>)}
+      {view.cooc.length === 0 && <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>暂无共现</div>}
+      {view.cooc.map((p) => <span key={p.names} style={{ display: 'inline-block', fontSize: 11, background: 'var(--primary-soft)', color: 'var(--primary)', borderRadius: 12, padding: '3px 9px', margin: '0 6px 6px 0' }}>{p.names} · {p.count}</span>)}
 
       {view.mode === 'shared' ? (
         <>
           <div style={{ fontSize: 12, fontWeight: 600, margin: '14px 0 8px' }}>成员口径</div>
-          <div style={{ fontSize: 11, color: '#8a8f98', marginBottom: 8 }}>我的共享码覆盖：{view.mineAligned} 条</div>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 8 }}>我的共享码覆盖：{view.mineAligned} 条</div>
           {view.members.map((m) => (
-            <div key={m.coder} style={{ fontSize: 11, borderBottom: '1px solid #f0f2f5', padding: '6px 0', display: 'flex', gap: 8 }}>
+            <div key={m.coder} style={{ fontSize: 11, borderBottom: '1px solid var(--line-faint)', padding: '6px 0', display: 'flex', gap: 8 }}>
               <span style={{ width: 70, flexShrink: 0 }}>{m.nick}{m.isMe ? '（我）' : ''}</span>
-              <span style={{ flex: 1, color: '#8a8f98' }}>共享 {m.aligned}/{m.total} · 覆盖 {m.coverage}% · 常用 {m.top}</span>
+              <span style={{ flex: 1, color: 'var(--text-muted)' }}>共享 {m.aligned}/{m.total} · 覆盖 {m.coverage}% · 常用 {m.top}</span>
             </div>
           ))}
         </>
       ) : (
         <>
           <div style={{ fontSize: 12, fontWeight: 600, margin: '14px 0 8px' }}>我的编码</div>
-          <div style={{ fontSize: 11, color: '#8a8f98' }}>对齐到共享码的：{view.mineAligned} 条</div>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>对齐到共享码的：{view.mineAligned} 条</div>
           {view.unaligned.length > 0 && (
             <>
-              <div style={{ fontSize: 11, color: '#b00020', margin: '10px 0 6px' }}>以下个人码未对齐到共享码，不计入共享分析</div>
+              <div style={{ fontSize: 11, color: 'var(--danger)', margin: '10px 0 6px' }}>以下个人码未对齐到共享码，不计入共享分析</div>
               {view.unaligned.map((u) => <div key={u.code.id} style={{ fontSize: 11, padding: '3px 0' }}>{u.code.name} · {u.count} 条</div>)}
             </>
           )}

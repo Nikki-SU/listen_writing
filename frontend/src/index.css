@@ -285,8 +285,8 @@ body {
   color: var(--text-secondary);
 }
 .rail-fold {
-  width: 22px;
-  height: 22px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   flex-shrink: 0;
   display: inline-flex;
@@ -296,7 +296,7 @@ body {
   border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--text-muted);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   cursor: pointer;
   transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
@@ -341,7 +341,7 @@ body {
 }
 .project-caret {
   color: var(--text-muted);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   width: 10px;
   flex-shrink: 0;
   text-align: center;
@@ -522,6 +522,26 @@ body {
   color: var(--text-muted);
   line-height: var(--lh-normal);
   margin-top: 6px;
+}
+
+/* 行内删除按钮：平时隐形，鼠标移到行上才出现；悬停才变红。
+ * 危险色只在「真的要删」时出现——一列项目每行挂个红框，看起来像满屏报错。 */
+.row-delete {
+  color: var(--text-faint);
+  border: 1px solid transparent;
+  background: transparent;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease),
+    background var(--dur-fast) var(--ease);
+}
+.project-row:hover .row-delete,
+.row-delete:focus-visible {
+  opacity: 1;
+}
+.row-delete:hover {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: var(--danger-line);
 }
 
 /* ---------------------------------------------------------------------------

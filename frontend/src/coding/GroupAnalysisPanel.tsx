@@ -47,7 +47,7 @@ export default function GroupAnalysisPanel({
         <span style={{ fontSize: 12, fontWeight: 600 }}>群组分析</span>
         <button className={`coding-ghost-btn${data.mode === 'personal' ? ' active' : ''}`} onClick={() => data.setMode('personal')}>个人码</button>
         <button className={`coding-ghost-btn${data.mode === 'shared' ? ' active' : ''}`} onClick={() => data.setMode('shared')}>共享码</button>
-        <span style={{ fontSize: 11, color: '#8a8f98' }}>材料 v{materialVersion}{pendingMerges > 0 ? ` · ${pendingMerges} 条待合并` : ''}</span>
+        <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>材料 v{materialVersion}{pendingMerges > 0 ? ` · ${pendingMerges} 条待合并` : ''}</span>
       </div>
       <div style={{ flex: 1, minHeight: 0 }}>
         <IdeWorkspace panels={panels} />

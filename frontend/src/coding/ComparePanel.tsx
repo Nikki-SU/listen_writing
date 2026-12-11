@@ -143,9 +143,9 @@ export default function ComparePanel({
       <section className="workspace-card coding-analysis-left" style={{ gridColumn: 'span 3' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10, flexWrap: 'wrap' }}>
           <SideTitle>对比两位编码者</SideTitle>
-          <span style={{ fontSize: 12, color: '#5f5e5a' }}>我</span>
-          <span style={{ fontSize: 12, color: '#245c9c' }}>{data?.a.nick || '我'}</span>
-          <span style={{ fontSize: 12, color: '#8a8f98' }}>vs</span>
+          <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>我</span>
+          <span style={{ fontSize: 12, color: 'var(--primary)' }}>{data?.a.nick || '我'}</span>
+          <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>vs</span>
           <select value={other} onChange={(e) => setOther(e.target.value)} style={{ fontSize: 12, padding: 4 }}>
             {otherOptions.map((c) => (
               <option key={c.coder_id} value={c.coder_id}>
@@ -156,7 +156,7 @@ export default function ComparePanel({
         </div>
 
         {error && (
-          <div style={{ fontSize: 12, color: '#b00020', background: '#fdecea', borderRadius: 6, padding: '6px 8px', marginBottom: 8 }}>
+          <div style={{ fontSize: 12, color: 'var(--danger)', background: 'var(--danger-soft)', borderRadius: 6, padding: '6px 8px', marginBottom: 8 }}>
             {error}
           </div>
         )}
@@ -187,7 +187,7 @@ export default function ComparePanel({
                   key={key}
                   type="button"
                   className="coding-ghost-btn"
-                  style={side === key ? { borderColor: '#8ab4f8', color: '#245c9c' } : undefined}
+                  style={side === key ? { borderColor: 'var(--primary-line)', color: 'var(--primary)' } : undefined}
                   onClick={() => setSide(key)}
                 >
                   {label}
@@ -227,15 +227,15 @@ export default function ComparePanel({
                       {codeOf(item.code_id) ? (
                         <CodeChip code={codeOf(item.code_id)!} />
                       ) : item.code_name ? (
-                        <span style={{ fontSize: 11, color: '#5f5e5a' }}>「{item.code_name}」</span>
+                        <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>「{item.code_name}」</span>
                       ) : null}
                       {'mine' in item && (
-                        <span style={{ color: item.mine ? '#245c9c' : '#993556', fontSize: 11 }}>
+                        <span style={{ color: item.mine ? 'var(--primary)' : 'var(--primary)', fontSize: 11 }}>
                           {item.mine ? (data?.a.nick || '我') : (data?.b.nick || '对方')}
                         </span>
                       )}
                       {resolution && (
-                        <span style={{ fontSize: 11, color: '#245c9c' }}>
+                        <span style={{ fontSize: 11, color: 'var(--primary)' }}>
                           {resolution.chosen === 'me' ? '已定：以我为准' : '已定：以对方为准'}
                         </span>
                       )}
@@ -247,7 +247,7 @@ export default function ComparePanel({
                           className="coding-ghost-btn"
                           style={
                             resolution?.chosen === 'me'
-                              ? { borderColor: '#8ab4f8', color: '#245c9c' }
+                              ? { borderColor: 'var(--primary-line)', color: 'var(--primary)' }
                               : undefined
                           }
                           disabled={saving === item.sentence_id}
@@ -260,7 +260,7 @@ export default function ComparePanel({
                           className="coding-ghost-btn"
                           style={
                             resolution && resolution.chosen !== 'me'
-                              ? { borderColor: '#8ab4f8', color: '#245c9c' }
+                              ? { borderColor: 'var(--primary-line)', color: 'var(--primary)' }
                               : undefined
                           }
                           disabled={saving === item.sentence_id}

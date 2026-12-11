@@ -23,12 +23,12 @@ export default function MergePanel({
   onApply: () => void
 }) {
   return (
-    <aside style={{ flex: '1 1 0', minWidth: 240, borderLeft: '1px solid #eee', paddingLeft: 14, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+    <aside style={{ flex: '1 1 0', minWidth: 240, borderLeft: '1px solid var(--surface-sunken)', paddingLeft: 14, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
       <h3 style={{ fontSize: 13, margin: '0 0 6px' }}>合并预览（{groups.length} 组）</h3>
-      <div style={{ fontSize: 11, color: '#8a8f98', marginBottom: 8 }}>{hint}</div>
+      <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 8 }}>{hint}</div>
       <div className="scroll-hidden" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
         {groups.length === 0 ? (
-          <div style={{ fontSize: 12, color: '#9aa0a6', marginTop: 20 }}>
+          <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 20 }}>
             还没有分组：在左边用蓝 / 橙画笔点选连续句子（白色表示不合并）。
           </div>
         ) : (
@@ -41,10 +41,10 @@ export default function MergePanel({
                 <div style={{ fontSize: 11, color: tone.fg, marginBottom: 6 }}>
                   第 {(items[0]?.index ?? 0) + 1}–{(items[items.length - 1]?.index ?? 0) + 1} 句 · {items.length} 句合一
                 </div>
-                <div style={{ fontSize: 13, color: '#1e7e34', lineHeight: 1.75 }}>
+                <div style={{ fontSize: 13, color: 'var(--success)', lineHeight: 1.75 }}>
                   {items.map((x) => x.text.trim().replace(/[，。；：、,.!?;:…]+$/, '')).join('，')}。
                 </div>
-                <div style={{ marginTop: 6, fontSize: 11, color: '#8a8f98' }}>约 {chars} 字</div>
+                <div style={{ marginTop: 6, fontSize: 11, color: 'var(--text-muted)' }}>约 {chars} 字</div>
               </div>
             )
           })

@@ -69,37 +69,37 @@ export default function UpdateScreen({
         style={{
           width: 460,
           maxWidth: '100%',
-          background: '#fff',
-          border: '1px solid #eceef1',
+          background: 'var(--surface)',
+          border: '1px solid var(--line)',
           borderRadius: 14,
           boxShadow: '0 10px 30px rgba(16, 24, 40, 0.12)',
           padding: '26px 26px 22px',
         }}
       >
         <h2 style={{ margin: 0, fontSize: 18 }}>{copy.title}</h2>
-        <p style={{ margin: '10px 0 0', fontSize: 13, lineHeight: 1.7, color: '#555' }}>{copy.body}</p>
+        <p style={{ margin: '10px 0 0', fontSize: 13, lineHeight: 1.7, color: 'var(--text-secondary)' }}>{copy.body}</p>
 
         {busy && (
           <div style={{ marginTop: 18 }}>
             {phase === 'updating' && progress ? (
               <>
-                <div style={{ height: 6, background: '#eef0f3', borderRadius: 3, overflow: 'hidden' }}>
-                  <div style={{ width: `${pct}%`, height: 6, background: '#4285f4', transition: 'width 0.2s' }} />
+                <div style={{ height: 6, background: 'var(--surface-sunken)', borderRadius: 3, overflow: 'hidden' }}>
+                  <div style={{ width: `${pct}%`, height: 6, background: 'var(--primary)', transition: 'width 0.2s' }} />
                 </div>
-                <p style={{ fontSize: 12, color: '#8a8f98', margin: '8px 0 0' }}>
+                <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '8px 0 0' }}>
                   已更新 {progress.done} / {progress.total} 个文件
                 </p>
               </>
             ) : (
-              <div style={{ height: 6, background: '#eef0f3', borderRadius: 3, overflow: 'hidden' }}>
-                <div className="update-indeterminate" style={{ width: '35%', height: 6, background: '#4285f4' }} />
+              <div style={{ height: 6, background: 'var(--surface-sunken)', borderRadius: 3, overflow: 'hidden' }}>
+                <div className="update-indeterminate" style={{ width: '35%', height: 6, background: 'var(--primary)' }} />
               </div>
             )}
           </div>
         )}
 
         {text && (
-          <p style={{ margin: '12px 0 0', fontSize: 12, lineHeight: 1.7, color: phase === 'error' ? '#b00020' : '#666' }}>
+          <p style={{ margin: '12px 0 0', fontSize: 12, lineHeight: 1.7, color: phase === 'error' ? 'var(--danger)' : 'var(--text-secondary)' }}>
             {text}
           </p>
         )}
