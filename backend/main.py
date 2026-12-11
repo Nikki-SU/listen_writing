@@ -2118,7 +2118,9 @@ class Handler(BaseHTTPRequestHandler):
         if recording is None:
             self._send_json({"error": "recording not found"}, status=404)
             return
-        if (recording.get("transcribe") or {}).get("status") != "done":
+        _tr = recording.get("transcribe") or {}
+        # done=跑完；stopped=用户中途停但已有句子。两种都能做后处理。
+        if _tr.get("status") not in ("done", "stopped"):
             self._send_json({"error": "转写尚未完成，暂不能修改"}, status=409)
             return
 
@@ -2290,7 +2292,9 @@ class Handler(BaseHTTPRequestHandler):
         if recording is None:
             self._send_json({"error": "recording not found"}, status=404)
             return
-        if (recording.get("transcribe") or {}).get("status") != "done":
+        _tr = recording.get("transcribe") or {}
+        # done=跑完；stopped=用户中途停但已有句子。两种都能做后处理。
+        if _tr.get("status") not in ("done", "stopped"):
             self._send_json({"error": "请等转写完成后再识别发言人"}, status=409)
             return
         sentences = storage.load_sentences(project_id, recording_id)
@@ -2362,7 +2366,9 @@ class Handler(BaseHTTPRequestHandler):
         if recording is None:
             self._send_json({"error": "recording not found"}, status=404)
             return
-        if (recording.get("transcribe") or {}).get("status") != "done":
+        _tr = recording.get("transcribe") or {}
+        # done=跑完；stopped=用户中途停但已有句子。两种都能做后处理。
+        if _tr.get("status") not in ("done", "stopped"):
             self._send_json({"error": "转写尚未完成，暂不能合并句子"}, status=409)
             return
 
@@ -2499,7 +2505,9 @@ class Handler(BaseHTTPRequestHandler):
         if recording is None:
             self._send_json({"error": "recording not found"}, status=404)
             return
-        if (recording.get("transcribe") or {}).get("status") != "done":
+        _tr = recording.get("transcribe") or {}
+        # done=跑完；stopped=用户中途停但已有句子。两种都能做后处理。
+        if _tr.get("status") not in ("done", "stopped"):
             self._send_json({"error": "转写尚未完成，暂不能脱敏"}, status=409)
             return
         data = self._read_json_body()
@@ -2594,7 +2602,9 @@ class Handler(BaseHTTPRequestHandler):
         if recording is None:
             self._send_json({"error": "recording not found"}, status=404)
             return
-        if (recording.get("transcribe") or {}).get("status") != "done":
+        _tr = recording.get("transcribe") or {}
+        # done=跑完；stopped=用户中途停但已有句子。两种都能做后处理。
+        if _tr.get("status") not in ("done", "stopped"):
             self._send_json({"error": "转写尚未完成，暂不能删除"}, status=409)
             return
 
@@ -2691,7 +2701,9 @@ class Handler(BaseHTTPRequestHandler):
         if recording is None:
             self._send_json({"error": "recording not found"}, status=404)
             return
-        if (recording.get("transcribe") or {}).get("status") != "done":
+        _tr = recording.get("transcribe") or {}
+        # done=跑完；stopped=用户中途停但已有句子。两种都能做后处理。
+        if _tr.get("status") not in ("done", "stopped"):
             self._send_json({"error": "转写尚未完成，暂不能进行 AI 纠错"}, status=409)
             return
 
@@ -3059,7 +3071,9 @@ class Handler(BaseHTTPRequestHandler):
         if recording is None:
             self._send_json({"error": "recording not found"}, status=404)
             return
-        if (recording.get("transcribe") or {}).get("status") != "done":
+        _tr = recording.get("transcribe") or {}
+        # done=跑完；stopped=用户中途停但已有句子。两种都能做后处理。
+        if _tr.get("status") not in ("done", "stopped"):
             self._send_json({"error": "转写尚未完成，暂不能整理断句"}, status=409)
             return
         if storage.get_redactions(project_id, recording_id):
@@ -3216,7 +3230,9 @@ class Handler(BaseHTTPRequestHandler):
         if recording is None:
             self._send_json({"error": "recording not found"}, status=404)
             return
-        if (recording.get("transcribe") or {}).get("status") != "done":
+        _tr = recording.get("transcribe") or {}
+        # done=跑完；stopped=用户中途停但已有句子。两种都能做后处理。
+        if _tr.get("status") not in ("done", "stopped"):
             self._send_json({"error": "转写尚未完成，暂不能进行 AI 脱敏"}, status=409)
             return
 

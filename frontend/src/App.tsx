@@ -2287,7 +2287,11 @@ function TranscriptPanel({
               if (polishing || suggestions.length > 0) setPolishOpen(true)
               else void runPolish()
             }}
-            disabled={llmReady === false || llmDownloading || transcribe.status !== 'done'}
+            disabled={
+              llmReady === false ||
+              llmDownloading ||
+              (transcribe.status !== 'done' && transcribe.status !== 'stopped')
+            }
             style={{
               fontSize: 12,
               padding: '4px 10px',
@@ -2309,7 +2313,11 @@ function TranscriptPanel({
           </button>
           <button
             onClick={() => (resegmenting || resegDone ? setResegOpen(true) : void runResegment())}
-            disabled={llmReady === false || llmDownloading || transcribe.status !== 'done'}
+            disabled={
+              llmReady === false ||
+              llmDownloading ||
+              (transcribe.status !== 'done' && transcribe.status !== 'stopped')
+            }
             style={{
               fontSize: 12,
               padding: '4px 10px',
