@@ -79,6 +79,35 @@ export const BUNDLE_VERSION = ${JSON.stringify(bundleVersion)}
 export const BOOTSTRAP_FILES: BootstrapFile[] = ${JSON.stringify(files, null, 2)}
 `
 
+// 打包前校验：每个 .py 必须能被 Python 解析。
+//
+// 曾经因为转义处理出错，把
+//   f"attachment; filename=\"{name}\""
+// 写成两重反斜杠，以及把 leaf.py 的三引号字符串截断，
+// 结果是用户机器上后端直接 SyntaxError 起不来——而 CI 完全看不出来，
+// 因为这些文件在仓库里是好的，坏在嵌入环节。
+// 在这里挡一道，坏文件就不会被推到线上。
+const pyFiles = files.filter((f) => f.path.endsWith('.py'))
+if (pyFiles.length > 0) {
+  const { spawnSync } = await import('node:child_process')
+  for (const f of pyFiles) {
+    const r = spawnSync(
+      process.env.LISTEN_WRITING_PYTHON || 'python',
+      ['-c', 'import sys; compile(sys.stdin.read(), sys.argv[1], "exec")', f.path],
+      { input: f.content, encoding: 'utf8' },
+    )
+    if (r.error) {
+      // 没有可用 python 时跳过（构建机器不一定装了），不阻断打包。
+      break
+    }
+    if (r.status !== 0) {
+      throw new Error(
+        `${f.path} 嵌入后无法被 Python 解析，打出来会让用户后端起不来：\n${r.stderr || ''}`,
+      )
+    }
+  }
+}
+
 writeFileSync(join(frontendDir, 'src', 'bootstrapFiles.ts'), ts)
 console.log(`embed-backend: ${files.length} files -> src/bootstrapFiles.ts`)
 
