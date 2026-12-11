@@ -84,40 +84,14 @@ def _atomic_write_text(path: Path, text: str) -> None:
     前端在上传后立刻轮询录制详情，而转写线程同时在改写 recording.json；
     直接覆盖写会让并发读读到空文件或半截 JSON（曾导致详情请求断连）。
 
-    os.replace 在 Windows 上不是「永远成功」的：它内部走
-    MoveFileEx(REPLACE_EXISTING)，目标文件此刻只要有**任何**未关闭的句柄
-    （包括另一个线程正在 read_text 读它），就会失败并抛
-        PermissionError: [WinError 5] 拒绝访问
-    用户看到的就是「转写失败」，一次导入直接废掉。
-
-    两道防线：① 同路径的读写用进程内锁串行化（主要手段，消除竞争）；
-    ② 仍然失败时退避重试（防外部程序如杀毒软件瞬时占用）。
+    替换本身走 _replace_with_retry（同路径锁 + 退避重试），
+    原因见那个函数的注释：Windows 的 os.replace 在目标被占用时会抛 WinError 5。
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
         tmp.write_text(text, encoding="utf-8")
-        lock = _path_lock(path)
-        delay = 0.004
-        last: PermissionError | None = None
-        for attempt in range(12):
-            try:
-                with lock:
-                    os.replace(tmp, path)
-                return
-            except PermissionError as e:
-                last = e
-                if attempt == 11:
-                    break
-                time.sleep(delay)
-                delay = min(delay * 1.7, 0.12)
-        # 重试完仍失败：说清楚是「被占用」，而不是让用户对着
-        # 「WinError 5」和一段随机 uuid 猜。
-        raise PermissionError(
-            f"写入 {path.name} 失败：文件被其他程序或线程占用，重试 12 次仍无法替换。"
-            f"这通常是杀毒软件正在扫描该文件，或同一份数据被两个窗口同时打开。"
-            f"（原始错误：{last}）"
-        ) from last
+        _replace_with_retry(tmp, path)
     finally:
         try:
             if tmp.exists():
@@ -300,6 +274,39 @@ def _sentences_path(project_id: str, recording_id: str) -> Path:
     return recording_dir(project_id, recording_id) / "sentences.csv"
 
 
+def _replace_with_retry(tmp: Path, path: Path) -> None:
+    """把 tmp 原子替换成 path，带同路径锁与退避重试。
+
+    这是全项目**唯一**允许做 os.replace 的地方。之前 save_sentences 自己写了
+    一份不带锁、不带重试的 os.replace，于是「边转边出」时崩得比 recording.json 更惨：
+    转写线程每攒几句就 save_sentences，同时前端在轮询录音详情读 sentences.csv，
+    一撞就是 PermissionError。而 _run_transcribe 的 except Exception 把它吞成
+    「转写失败」，用户看到的是进度在走、句子永远是 0 句。
+
+    实测：save_sentences 并发 5 秒抛 590 次 WinError 5。
+    抽成一个函数，避免下次又有人漏掉锁。
+    """
+    lock = _path_lock(path)
+    delay = 0.004
+    last: PermissionError | None = None
+    for attempt in range(12):
+        try:
+            with lock:
+                os.replace(tmp, path)
+            return
+        except PermissionError as e:
+            last = e
+            if attempt == 11:
+                break
+            time.sleep(delay)
+            delay = min(delay * 1.7, 0.12)
+    raise PermissionError(
+        f"写入 {path.name} 失败：文件被其他程序或线程占用，重试 12 次仍无法替换。"
+        f"这通常是杀毒软件正在扫描该文件，或同一份数据被两个窗口同时打开。"
+        f"（原始错误：{last}）"
+    ) from last
+
+
 def save_sentences(project_id: str, recording_id: str, sentences: list[dict]) -> None:
     path = _sentences_path(project_id, recording_id)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -310,32 +317,39 @@ def save_sentences(project_id: str, recording_id: str, sentences: list[dict]) ->
             writer.writeheader()
             for s in sentences:
                 writer.writerow({c: s.get(c, "") for c in SENTENCE_COLUMNS})
-        os.replace(tmp, path)
+        _replace_with_retry(tmp, path)
     finally:
-        if tmp.exists():
-            tmp.unlink()
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
 
 
 def load_sentences(project_id: str, recording_id: str) -> list[dict]:
     path = _sentences_path(project_id, recording_id)
     if not path.exists():
         return []
-    with path.open(encoding="utf-8", newline="") as f:
-        reader = csv.DictReader(f)
-        sentences = []
-        for row in reader:
-            sentences.append({
-                "id": row["id"],
-                "recording_id": row["recording_id"],
-                "index": int(row["index"]),
-                "text": row["text"],
-                "start_ms": int(row["start_ms"]),
-                "end_ms": int(row["end_ms"]),
-                "speaker": row["speaker"],
-            })
+    # 与 save_sentences 共用同一把路径锁：Windows 上「读」持有句柄期间，
+    # 并发的 os.replace 会拿到 WinError 5。只给写加锁是不够的——读这边
+    # 每秒几十次，足以让写的重试窗口全被占满（实测 5 秒仍失败 6 次）。
+    with _path_lock(path):
+        with path.open(encoding="utf-8", newline="") as f:
+            reader = csv.DictReader(f)
+            sentences = []
+            for row in reader:
+                sentences.append({
+                    "id": row["id"],
+                    "recording_id": row["recording_id"],
+                    "index": int(row["index"]),
+                    "text": row["text"],
+                    "start_ms": int(row["start_ms"]),
+                    "end_ms": int(row["end_ms"]),
+                    "speaker": row["speaker"],
+                })
     # 一次性修复：旧版逐字稿导入把「姓名(时:分:秒):」按折行劈开过，
-     # 留下 speaker 带未闭合括号、或正文以 "02):" 开头的怪句。
-     # 读到就就地修好并写回，用户不必重新导入。只在确实有病句时才写盘。
+    # 留下 speaker 带未闭合括号、或正文以 "02):" 开头的怪句。
+    # 读到就就地修好并写回，用户不必重新导入。只在确实有病句时才写盘。
     try:
         import transcript_parse
         repaired, changed = transcript_parse.repair_broken_sentences(sentences)

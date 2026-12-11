@@ -1169,7 +1169,20 @@ def _qwen_load_model(dest: Path):
     else:
         mapped = _qwen_map_weights(raw, set(expected))
 
+    # tie_word_embeddings=True 的 checkpoint 不单独存 lm_head.weight——
+    # 它和 embed_tokens 共享同一份张量。0.6B 就是这种（611 个 key，
+    # 全是标准 model.* 前缀，没有 lm_head）。
+    # 这里把 embed_tokens 显式补到 lm_head 上，strict=True 才能过；
+    # 两者本来就是同一份权重，不是"猜"出来的。
+    tie = bool(getattr(model.config, "tie_word_embeddings", True))
+    if tie and "lm_head.weight" not in mapped:
+        emb = mapped.get("model.language_model.embed_tokens.weight")
+        if emb is not None and "lm_head.weight" in expected:
+            mapped["lm_head.weight"] = emb
+
     missing = set(expected) - set(mapped)
+    if tie:
+        missing = {k for k in missing if not k.endswith("lm_head.weight")}
     if missing:
         raise RuntimeError(
             f"Qwen3-ASR 权重映射后仍缺 {len(missing)} 个参数（例如 {sorted(missing)[:3]}）。"
