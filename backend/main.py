@@ -647,23 +647,25 @@ def _run_transcribe(project_id: str, recording_id: str) -> None:
                 message="正在转写…" if p > 0 else "正在加载模型并解码音频…",
             )
 
-        # 边转边出：每识别一句就合入磁盘，最多等 2 秒；用户此刻的修改也会被保留。
+        # 边转边出：**每成一句就立刻落盘**。
+        #
+        # 原来的策略是攒 3 句或等 2 秒再写，理由是少做几次 IO。但对用户来说
+        # 那 2 秒是纯等待——Qwen 1.7B 一段要 9 秒，攒 3 句就是将近半分钟
+        # 什么都看不到，用户会以为卡死了（这已经被当成 bug 报过一次）。
+        # 一次 save_sentences 写的是几十 KB 的 CSV，配合路径锁与重试，
+        # 开销完全可以忽略；用户能立刻看到句子，比省那点 IO 重要得多。
         #
         # 关键：ASR 给的是「碎片」（换气就断），这里先用 RuleMerger 边转边并成
         # 可读的整句再落盘——否则用户看到的就是一堆「嗯。」「对。」，还得事后
         # 手动点 AI 整理断句。规则合并不依赖 LLM 运行时，永远可用。
         pending: list[dict] = []
-        last_flush = [time.monotonic()]
         merger = RuleMerger()
 
         def flush(force: bool = False) -> None:
             if not pending:
                 return
-            if not force and len(pending) < 3 and time.monotonic() - last_flush[0] < 2.0:
-                return
             batch = list(pending)
             pending.clear()
-            last_flush[0] = time.monotonic()
             with _sentence_io_lock:
                 merged = storage.load_sentences(project_id, recording_id)
                 for seg in batch:
@@ -685,6 +687,7 @@ def _run_transcribe(project_id: str, recording_id: str) -> None:
             # 碎片先进合并器；只有「确定成句」的才进落盘队列。
             # 尚未成句的碎片留在 merger 里，等后续碎片或 flush 时吐出。
             pending.extend(merger.push(seg))
+            # 每句都立刻落盘，让用户边转边看。
             flush()
 
         engine.transcribe(audio_path, on_progress, on_sentence)
