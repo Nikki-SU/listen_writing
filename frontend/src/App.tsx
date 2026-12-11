@@ -188,10 +188,13 @@ export default function App() {
       // 反向检查：本地程序比当前页面新 = 打开的是缓存旧页面，或版本被回退过。
       // 继续用旧界面操作新数据有风险，必须明确警告，不能装作没事。
       if (v.frontend > BUNDLE_VERSION.frontend || v.backend > BUNDLE_VERSION.backend) {
+        // 文案要点：说清哪个是「你浏览器里的页面」、哪个是「本机程序」。
+        // 原来写成「本地 / 页面」两套词，用户会以为「页面」指线上最新版，
+        // 反过来以为我把云端回退了——其实是他浏览器里开着旧页面。
         setRollbackWarn(
-          `本地程序比当前页面新（本地 frontend ${v.frontend} / backend ${v.backend}，` +
-          `页面 frontend ${BUNDLE_VERSION.frontend} / backend ${BUNDLE_VERSION.backend}）。` +
-          '你可能打开的是缓存里的旧页面，或版本被回退过。建议先刷新页面；如果确实要降级，请先备份 data/ 再操作。',
+          `你浏览器里打开的还是旧页面（页面 ${BUNDLE_VERSION.frontend}），` +
+          `但本机程序已经是新版（${v.frontend}）。` +
+          '按 F5 刷新一下就能对齐；刷新后点「更新」即可把本机程序也升到最新。',
         )
       } else {
         setRollbackWarn('')
@@ -2408,9 +2411,8 @@ function TranscriptPanel({
               {transcribe.status === 'loading'
                 ? '正在加载语音模型，加载完会立刻开始出句子'
                 : transcribe.status === 'stopped'
-                  ? '已停止'
-                  : `正在转写 ${transcribe.progress}%`}
-              {transcribe.status !== 'loading' && ` · 已出 ${localSentences.length} 句`}
+                  ? `已停止 · 已出 ${localSentences.length} 句，可从断点继续`
+                  : `正在转写 ${transcribe.progress}% · 已出 ${localSentences.length} 句`}
               {transcribe.message && transcribe.status !== 'loading' ? ` · ${transcribe.message}` : ''}
               {transcribe.status === 'transcribing'
                 ? '。现在就能先改，后面的句子会继续追加，不会覆盖你的修改。'
@@ -2425,7 +2427,7 @@ function TranscriptPanel({
                     onError(String(e))
                   }
                 }}
-                title="停止转写，已转出的句子会保留"
+                title="停止转写，已转出的句子会保留，之后可以继续"
                 style={{
                   flexShrink: 0,
                   fontSize: 12,
@@ -2438,6 +2440,34 @@ function TranscriptPanel({
                 }}
               >
                 停止
+              </button>
+            )}
+            {transcribe.status === 'stopped' && (
+              <button
+                onClick={async () => {
+                  try {
+                    const r = await api.resumeTranscribe(projectId, recordingId)
+                    if (r.resumed_from && r.resumed_from > 0) {
+                      onError('') // 清掉旧错误
+                    }
+                    onRetry()
+                  } catch (e) {
+                    onError(`继续转写失败：${String(e)}`)
+                  }
+                }}
+                title="从上次停下的位置继续，已转出的句子不会重复"
+                style={{
+                  flexShrink: 0,
+                  fontSize: 12,
+                  padding: '3px 12px',
+                  borderRadius: 6,
+                  border: '1px solid var(--primary)',
+                  background: 'var(--primary)',
+                  color: 'var(--text-on-primary)',
+                  cursor: 'pointer',
+                }}
+              >
+                继续转写
               </button>
             )}
           </div>

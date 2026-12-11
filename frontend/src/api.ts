@@ -1339,6 +1339,18 @@ export async function retryTranscribe(
   )
 }
 
+/** 从上次停下的位置继续转写，已转出的句子保留、不重复。 */
+export async function resumeTranscribe(
+  projectId: string,
+  recordingId: string,
+): Promise<{ ok: boolean; status: string; resumed_from?: number; existing?: number }> {
+  return json(
+    await fetch(`${BACKEND}/api/projects/${projectId}/recordings/${recordingId}/transcribe/resume`, {
+      method: 'POST',
+    }),
+  )
+}
+
 /** 停止正在进行的转写。已转出的句子保留。 */
 export async function stopTranscribe(
   projectId: string,

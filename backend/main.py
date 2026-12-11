@@ -606,7 +606,14 @@ def _probe_duration_sec(audio_path: str) -> float:
         return 0.0
 
 
-def _run_transcribe(project_id: str, recording_id: str) -> None:
+def _run_transcribe(
+    project_id: str, recording_id: str, replace_existing: bool = False
+) -> None:
+    """首次转写 / 续传。
+
+    `replace_existing=True` 时清空旧句子从头转（换模型、用户明确要求重来）；
+    默认是续传：保留已有句子，从最后一句结束的位置接着转。
+    """
     key = f"{project_id}/{recording_id}"
     with _transcribe_lock:
         if key in _transcribing:
@@ -730,7 +737,25 @@ def _run_transcribe(project_id: str, recording_id: str) -> None:
             if dur > 0:
                 storage.update_recording(project_id, recording_id, duration_sec=round(dur, 2))
 
-        engine.transcribe(audio_path, on_progress, on_sentence, should_stop=should_stop)
+        # 断点续传：这份录音之前停止/失败过，磁盘上已有句子。
+        # 从最后一句的结束时间接着转，已经转过的部分不再重复识别。
+        # 不这么做的话，「继续」会把整篇从头再转一遍并追加，句子全部重复。
+        resume_from_ms = 0
+        if not replace_existing:
+            with _sentence_io_lock:
+                existing = storage.load_sentences(project_id, recording_id)
+            if existing:
+                resume_from_ms = max(int(s.get("end_ms") or 0) for s in existing)
+                print(
+                    f"[转写] 断点续传：已有 {len(existing)} 句，"
+                    f"从 {resume_from_ms / 1000:.1f}s 继续",
+                    flush=True,
+                )
+
+        engine.transcribe(
+            audio_path, on_progress, on_sentence,
+            should_stop=should_stop, start_ms=resume_from_ms,
+        )
         # 转写结束（或用户点了停止）：把合并器里悬着的最后一句也吐出来，再强制落盘。
         # 停止时已经转出来的句子必须保留——用户停是为了省时间，不是为了丢成果。
         pending.extend(merger.flush())
@@ -1890,6 +1915,51 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"status": "not_running"})
             return
         self._send_json({"status": "stopping"})
+
+    def _resume_transcribe(self, project_id: str, recording_id: str):
+        """从上次停下的位置继续转写，已转出的句子保留、不重复。
+
+        和「重新转写」的区别：重来会清空旧句子从头跑（几小时的活白干），
+        续传只跑剩下的部分。用户手动停止、或后端中途挂掉之后，
+        都应该能点「继续」而不是被迫重来。
+        """
+        recording = storage.get_recording(project_id, recording_id)
+        if recording is None:
+            self._send_json({"error": "recording not found"}, status=404)
+            return
+        if not Path(recording.get("audio_path") or "").is_file():
+            self._send_json({"error": "音频文件不在本机，无法继续转写"}, status=409)
+            return
+        key = f"{project_id}/{recording_id}"
+        with _transcribe_lock:
+            if key in _transcribing:
+                self._send_json({"error": "该录音正在转写中"}, status=409)
+                return
+            _cancel_requested.discard(key)
+        with _sentence_io_lock:
+            existing = storage.load_sentences(project_id, recording_id)
+        if not existing:
+            # 一句都没有，续传等同于从头转写。
+            storage.set_transcribe(project_id, recording_id, "transcribing", 0)
+            threading.Thread(
+                target=_run_transcribe, args=(project_id, recording_id), daemon=True
+            ).start()
+            self._send_json({"ok": True, "status": "transcribing", "resumed_from": 0})
+            return
+        resume_from = max(int(s.get("end_ms") or 0) for s in existing)
+        storage.set_transcribe(
+            project_id, recording_id, "loading", 0,
+            message=f"正在继续转写（已有 {len(existing)} 句）…",
+        )
+        threading.Thread(
+            target=_run_transcribe, args=(project_id, recording_id), daemon=True
+        ).start()
+        self._send_json({
+            "ok": True,
+            "status": "transcribing",
+            "resumed_from": resume_from,
+            "existing": len(existing),
+        })
 
     def _retry_transcribe(self, project_id: str, recording_id: str):
         """转写失败 / 用户想重跑时手动重试；旧状态先复位，避免界面卡在 error。"""
@@ -3898,6 +3968,11 @@ class Handler(BaseHTTPRequestHandler):
         m = _match(path, r"^/api/projects/([^/]+)/recordings/([^/]+)/transcribe/stop$")
         if m:
             self._stop_transcribe(*m)
+            return
+
+        m = _match(path, r"^/api/projects/([^/]+)/recordings/([^/]+)/transcribe/resume$")
+        if m:
+            self._resume_transcribe(*m)
             return
 
         m = _match(path, r"^/api/projects/([^/]+)/live$")

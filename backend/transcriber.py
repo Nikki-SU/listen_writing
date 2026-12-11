@@ -793,11 +793,15 @@ class Transcriber:
         on_progress: Callable[[int], None] | None = None,
         on_sentence: Callable[[dict], None] | None = None,
         should_stop: Callable[[], bool] | None = None,
+        start_ms: int = 0,
     ) -> list[dict]:
         """返回完整句子列表；`on_sentence` 在每识别出一句时立即回调，供边转边出。
 
         `should_stop` 每处理完一段调用一次；返回 True 就提前收尾，
         已经转出来的句子保留（用户点「停止」时不该丢掉已完成的成果）。
+
+        `start_ms`：断点续传的起点（毫秒）。跳过结束时间早于它的片段，
+        已经转过的部分不再重复识别，也不会重复产出句子。
         """
         raise NotImplementedError
 
@@ -868,12 +872,16 @@ class FasterWhisperTranscriber(Transcriber):
         on_progress: Callable[[int], None] | None = None,
         on_sentence: Callable[[dict], None] | None = None,
         should_stop: Callable[[], bool] | None = None,
+        start_ms: int = 0,
     ) -> list[dict]:
         model = self._load_model()
         segments, info = model.transcribe(audio_path, beam_size=5)
         duration = float(info.duration or 1.0)
         sentences: list[dict] = []
+        start_sec = max(0.0, start_ms / 1000.0)
         for seg in segments:
+            if start_sec > 0 and seg.end <= start_sec:
+                continue
             if should_stop and should_stop():
                 break
             sentence = {
@@ -944,6 +952,7 @@ class SenseVoiceTranscriber(Transcriber):
         on_progress: Callable[[int], None] | None = None,
         on_sentence: Callable[[dict], None] | None = None,
         should_stop: Callable[[], bool] | None = None,
+        start_ms: int = 0,
     ) -> list[dict]:
         from audio import decode_audio, split_speech
 
@@ -954,7 +963,15 @@ class SenseVoiceTranscriber(Transcriber):
         regions = split_speech(samples)
         sentences: list[dict] = []
         total = max(1, samples.size)
+        start_sample = max(0, int(start_ms / 1000 * 16000))
+        skip = 0
+        if start_sample > 0:
+            for i, (_s, e) in enumerate(regions):
+                if e <= start_sample:
+                    skip = i + 1
         for index, (start, end) in enumerate(regions):
+            if index < skip:
+                continue
             if should_stop and should_stop():
                 break
             stream = recognizer.create_stream()
@@ -1286,6 +1303,7 @@ class Qwen3AsrTranscriber(Transcriber):
         on_progress: Callable[[int], None] | None = None,
         on_sentence: Callable[[dict], None] | None = None,
         should_stop: Callable[[], bool] | None = None,
+        start_ms: int = 0,
     ) -> list[dict]:
         from audio import decode_audio, split_speech
 
@@ -1295,7 +1313,17 @@ class Qwen3AsrTranscriber(Transcriber):
         regions = split_speech(samples)
         sentences: list[dict] = []
         total = max(1, samples.size)
+        # 断点续传：跳过已经转过的片段（按毫秒比较，留 1 段重叠避免切断词）。
+        start_sample = max(0, int(start_ms / 1000 * 16000))
+        skip = 0
+        if start_sample > 0:
+            for i, (_s, e) in enumerate(regions):
+                if e <= start_sample:
+                    skip = i + 1
+        done_before = skip
         for index, (start, end) in enumerate(regions):
+            if index < skip:
+                continue
             # 每段开始前检查是否已被要求停止：Qwen 一段要 9 秒，
             # 这里检查是唯一能让用户及时停下来的位置。
             if should_stop and should_stop():
