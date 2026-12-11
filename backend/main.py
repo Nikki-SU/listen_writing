@@ -35,6 +35,7 @@ import kb_embed
 import mineru
 import preflight
 from models import APP_VERSION
+from sentence_merge import RuleMerger, merge_static
 from transcriber import ASR_MODELS, asr_options, transcriber_for
 
 PORT = int(os.environ.get("LISTEN_WRITING_PORT") or 7850)
@@ -512,8 +513,13 @@ def _run_transcribe(project_id: str, recording_id: str) -> None:
             )
 
         # 边转边出：每识别一句就合入磁盘，最多等 2 秒；用户此刻的修改也会被保留。
+        #
+        # 关键：ASR 给的是「碎片」（换气就断），这里先用 RuleMerger 边转边并成
+        # 可读的整句再落盘——否则用户看到的就是一堆「嗯。」「对。」，还得事后
+        # 手动点 AI 整理断句。规则合并不依赖 LLM 运行时，永远可用。
         pending: list[dict] = []
         last_flush = [time.monotonic()]
+        merger = RuleMerger()
 
         def flush(force: bool = False) -> None:
             if not pending:
@@ -541,10 +547,14 @@ def _run_transcribe(project_id: str, recording_id: str) -> None:
                 )
 
         def on_sentence(seg: dict) -> None:
-            pending.append(seg)
+            # 碎片先进合并器；只有「确定成句」的才进落盘队列。
+            # 尚未成句的碎片留在 merger 里，等后续碎片或 flush 时吐出。
+            pending.extend(merger.push(seg))
             flush()
 
         engine.transcribe(audio_path, on_progress, on_sentence)
+        # 转写结束：把合并器里悬着的最后一句也吐出来，再强制落盘。
+        pending.extend(merger.flush())
         flush(force=True)
 
         with _sentence_io_lock:
@@ -552,6 +562,28 @@ def _run_transcribe(project_id: str, recording_id: str) -> None:
 
         # 本地说话人聚类：失败不影响转写，只是不标发言人
         diarize.assign_speakers(audio_path, sentences)
+
+        # 规则合并已经把碎片并成整句；若本地 AI 运行时就绪，再让模型复查一遍
+        # 「有没有断错」。模型只提建议，且只有它明确说错的地方才应用；
+        # 运行时未装 / 出错都静默跳过——规则结果已经是可用的。
+        try:
+            if llm.runtime_available() and len(sentences) >= 4:
+                storage.set_transcribe(
+                    project_id, recording_id, "transcribing", 100,
+                    message="正在用本地 AI 复查断句…",
+                )
+                changes = llm.review_segmentation(
+                    sentences,
+                    storage.get_settings().get("llm_model"),
+                )
+                if changes:
+                    reviewed = apply_ai_review(sentences, changes)
+                    if reviewed and len(reviewed) != len(sentences):
+                        print(f"[AI] 复查断句：{len(changes)} 条建议，"
+                              f"{len(sentences)} 句 → {len(reviewed)} 句")
+                        sentences = reviewed
+        except Exception as e:  # noqa: BLE001 - AI 复查失败不能影响已完成的转写
+            print(f"[AI] 复查断句跳过：{e}")
 
         storage.save_sentences(project_id, recording_id, sentences)
         storage.save_transcript_md(project_id, recording_id, _sentences_to_markdown(sentences))
@@ -609,22 +641,36 @@ def _replace_transcript(
         audio_path = recording["audio_path"]
         engine = _get_transcriber(engine_key)
         collected: list[dict] = []
+        # 重新转写同样先过规则合并：与首次转写保持一致的句子粒度，
+        # 否则「重新转写」会把已经可读的句子又变回碎片。
+        merger = RuleMerger()
 
         def on_progress(p: int) -> None:
             storage.set_transcribe(project_id, recording_id, "transcribing", p)
 
         def on_sentence(seg: dict) -> None:
+            for sentence in merger.push(seg):
+                collected.append({
+                    "id": storage.new_id(),
+                    "recording_id": recording_id,
+                    "index": len(collected),
+                    "text": sentence["text"],
+                    "start_ms": sentence["start_ms"],
+                    "end_ms": sentence["end_ms"],
+                    "speaker": sentence.get("speaker", ""),
+                })
+
+        engine.transcribe(audio_path, on_progress, on_sentence)
+        for sentence in merger.flush():
             collected.append({
                 "id": storage.new_id(),
                 "recording_id": recording_id,
                 "index": len(collected),
-                "text": seg["text"],
-                "start_ms": seg["start_ms"],
-                "end_ms": seg["end_ms"],
-                "speaker": seg.get("speaker", ""),
+                "text": sentence["text"],
+                "start_ms": sentence["start_ms"],
+                "end_ms": sentence["end_ms"],
+                "speaker": sentence.get("speaker", ""),
             })
-
-        engine.transcribe(audio_path, on_progress, on_sentence)
 
         current = (storage.get_recording(project_id, recording_id) or {}).get("version") or {}
         if base_version and current.get("current") != base_version:

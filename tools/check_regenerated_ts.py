@@ -55,7 +55,7 @@ def main():
     # On a fresh run the comparison baseline (HEAD) may already contain the
     # previous icon commit. Accept that as the new normal.
     added = set(new_map) - set(old_map)
-    assert added <= {"app-icon.b64", "unpack-runtime.ps1", "backend/fetch.py", "backend/preflight.py"}, f"unexpected added files: {added}"
+    assert added <= {"app-icon.b64", "unpack-runtime.ps1", "backend/fetch.py", "backend/preflight.py", "backend/sentence_merge.py"}, f"unexpected added files: {added}"
     assert set(old_map) - set(new_map) == set(), "unexpected removed files"
     allowed_changed = {
         "README.md", "backend/models.py", "backend/main.py", "run-windows.bat", "run.sh",

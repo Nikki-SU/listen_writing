@@ -984,3 +984,92 @@ def polish(
         # 全部批次都解析失败才报错；部分失败时把已成功的建议照常返回。
         raise RuntimeError(last_error or "AI 纠错失败：模型输出无法解析")
     return suggestions
+
+
+# ---------------------------------------------------------------------------
+# AI 断句复查：判断规则合并的结果对不对（转写完成后可选跑一次）
+# ---------------------------------------------------------------------------
+
+# 一次给模型多少句：太多会让它漏看边界，太少看不到上下文。30 句实测够判断。
+REVIEW_BATCH = 30
+
+_REVIEW_SYSTEM = (
+    "你是中文访谈转写稿的断句校对员。输入是已经按停顿合并好的句子，"
+    "每条带编号和起止毫秒。你的任务只有一个：找出断错的地方。"
+    "断错包括两种：①一句话被从中间切断，前后两半语法不完整、语义连贯却被拆开；"
+    "②两句不相关的话被错误粘成一条，语义明显跳跃或发言人不同。"
+    "不要改写文字，不要润色，不要动标点；只报告需要调整的边界。"
+    "语气词（嗯、呃、啊、那个）是访谈数据，本身不构成断句错误。"
+    "正常访谈句子 10–60 字，超过 80 字基本可以判定粘连。"
+    '只输出 JSON 数组：合并相邻两条用 {"merge":[i,j]}（j 必须是 i+1）；'
+    '某条应拆开用 {"split":[i]}。没有问题就输出 []。'
+    "不要输出解释，不要包代码块。 /no_think"
+)
+
+
+def _review_messages(batch: list[dict]) -> list[dict]:
+    lines = "\n".join(
+        f"{i}\t{int(s.get('start_ms') or 0)}-{int(s.get('end_ms') or 0)}\t"
+        f"{str(s.get('text') or '').strip()}"
+        for i, s in enumerate(batch)
+    )
+    return [
+        {"role": "system", "content": _REVIEW_SYSTEM},
+        {"role": "user", "content": "句子列表（编号 + 起止毫秒 + 原文）：\n" + lines},
+    ]
+
+
+def _parse_review(raw: str, count: int, sentences: list[dict] | None = None) -> list[dict]:
+    """解析复查输出。只接受相邻合并与单条拆分，越界/跳号/重复/短句乱拆一律丢弃。"""
+    import sentence_merge
+
+    return sentence_merge.parse_ai_review(raw, count, sentences)
+
+
+def review_segmentation(
+    sentences: list[dict],
+    model_key: str | None = None,
+    on_status: Callable[[str], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
+) -> list[dict]:
+    """AI 判断断句是否正确，返回调整建议（不直接改句子）。
+
+    返回 `[{"merge": [i, j]}, {"split": [i]}]`，由调用方决定是否应用。
+    运行时未安装时抛 RuntimeError，调用方应静默跳过（规则合并已经可用）。
+    """
+    if not runtime_available():
+        raise RuntimeError(RUNTIME_MISSING_MSG)
+    key = model_key or DEFAULT_LLM_MODEL
+    if key not in LLM_MODELS:
+        raise ValueError(f"未知的 AI 模型：{key}")
+
+    items = [s for s in sentences if str(s.get("text") or "").strip()]
+    if len(items) < 2:
+        return []
+
+    engine = _engine(key, on_status, should_stop)
+    changes: list[dict] = []
+    with _infer_lock:
+        for start in range(0, len(items), REVIEW_BATCH):
+            if should_stop is not None and should_stop():
+                raise Cancelled()
+            batch = items[start:start + REVIEW_BATCH]
+            if on_status:
+                on_status(f"正在复查第 {start + 1}–{start + len(batch)} 句断句…")
+            raw = split_think(_complete(
+                engine,
+                _review_messages(batch),
+                should_stop,
+                temperature=0.1,
+                top_p=0.9,
+                max_tokens=min(1024, max(128, len(batch) * 40)),
+            ))
+            for change in _parse_review(raw, len(batch), batch):
+                # 批内索引要换算成全局索引，否则应用时会错位。
+                if "merge" in change:
+                    a, b = change["merge"]
+                    changes.append({"merge": [start + a, start + b]})
+                else:
+                    changes.append({"split": [start + change["split"][0]]})
+    return changes
+
