@@ -967,6 +967,230 @@ class SenseVoiceTranscriber(Transcriber):
         return sentences
 
 
+def _qwen_processor(dest: Path):
+    """加载 Qwen3-ASR 的 processor，并纠正特征提取器类型。
+
+    上游仓库的 preprocessor_config.json 里写着
+        "feature_extractor_type": "WhisperFeatureExtractor"
+    这是发布配置的疏漏。AutoProcessor 照这个字段加载 Whisper 的提取器，
+    而 Whisper 提取器**不负责**把梅尔轴补齐到 `2 * n_window`（100）的倍数——
+    那是 Qwen3ASRFeatureExtractor 才做的事。
+
+    后果：音频长度只要不是 100 帧的整数倍（例如 5.46 秒 = 546 帧），
+    Qwen3ASREncoder 就抛
+        padded_feature_length to be a multiple of n_window * 2 (100), but got 546
+    静音切句切出来的片段长度本来就随机，所以这个 bug 表现成
+    「一会儿能转一会儿报错」，看起来像玄学，实际是加载错了提取器。
+
+    修法：照常 AutoProcessor 加载（保留 tokenizer 与 chat template），
+    只把 feature_extractor 换成 Qwen3 专用的那个。
+    换不上就退回原样——至少不会比现在更坏。
+    """
+    from transformers import AutoProcessor
+
+    processor = AutoProcessor.from_pretrained(str(dest))
+    try:
+        from transformers.models.qwen3_asr.feature_extraction_qwen3_asr import (
+            Qwen3ASRFeatureExtractor,
+        )
+
+        if not isinstance(processor.feature_extractor, Qwen3ASRFeatureExtractor):
+            fixed = Qwen3ASRFeatureExtractor.from_pretrained(str(dest))
+            logger.info(
+                "[模型] Qwen3-ASR 特征提取器由 %s 纠正为 Qwen3ASRFeatureExtractor",
+                type(processor.feature_extractor).__name__,
+            )
+            processor.feature_extractor = fixed
+    except Exception:  # noqa: BLE001 - 换不上就用原样，但要留痕
+        logger.warning("[模型] Qwen3-ASR 特征提取器纠正失败，沿用上游配置", exc_info=True)
+    return processor
+
+
+def _pad_qwen_input_features(inputs, model):
+    """把 input_features 的梅尔轴补齐到 n_window*2 的倍数（Qwen3ASREncoder 硬要求）。
+
+    这是第二道防线：第一道是 _qwen_processor() 换对提取器。
+    但上游配置写错过一次（WhisperFeatureExtractor），谁也不能保证
+    以后换权重时不会再写错；而这里的失败表现是「随机某段音频转写失败」，
+    排查成本极高。所以宁可每次多补几帧。
+
+    只补尾部（右侧），attention_mask 同步补 0，语义与提取器自己的
+    padding 一致；已经是倍数时原样返回，零开销。
+    """
+    try:
+        feats = inputs.get("input_features")
+        if feats is None:
+            return inputs
+        n_window = 50
+        cfg = getattr(model, "config", None)
+        if cfg is not None and getattr(cfg, "n_window", None):
+            n_window = int(cfg.n_window)
+        multiple = n_window * 2
+        length = int(feats.shape[-1])
+        if multiple <= 1 or length % multiple == 0:
+            return inputs
+        pad = multiple - (length % multiple)
+        import numpy as np
+
+        # BatchFeature 里存的是张量或 ndarray，统一成 numpy 处理再转回
+        is_torch = hasattr(feats, "detach")
+        arr = feats.detach().cpu().numpy() if is_torch else np.asarray(feats)
+        arr = np.pad(arr, [(0, 0), (0, 0), (0, pad)])
+        mask = inputs.get("attention_mask")
+        if mask is not None:
+            m_is_torch = hasattr(mask, "detach")
+            m = mask.detach().cpu().numpy() if m_is_torch else np.asarray(mask)
+            m = np.pad(m, [(0, 0), (0, pad)])
+            if m_is_torch:
+                import torch
+
+                inputs["attention_mask"] = torch.from_numpy(m).to(mask.dtype)
+            else:
+                inputs["attention_mask"] = m
+        if is_torch:
+            import torch
+
+            inputs["input_features"] = torch.from_numpy(arr).to(feats.dtype)
+        else:
+            inputs["input_features"] = arr
+        logger.debug("[模型] Qwen3-ASR 梅尔轴 %d → %d 帧（补齐到 %d 的倍数）", length, length + pad, multiple)
+    except Exception:  # noqa: BLE001 - 补齐失败就让模型自己报错，不要在这里吞掉真正的错误
+        logger.warning("[模型] Qwen3-ASR 梅尔轴补齐失败", exc_info=True)
+    return inputs
+
+
+def _qwen_build_config(dest: Path):
+    """按 checkpoint 的真实结构构造 Qwen3ASRConfig。
+
+    上游 config.json 把音频塔与语言模型的配置藏在 `thinker_config` 里：
+        { "thinker_config": { "audio_config": {...}, "text_config": {...} } }
+    而 Qwen3ASRConfig 期望的是**顶层** `audio_config` / `text_config`。
+    读不到就走默认值，默认 `output_dim=3584`（那是 Qwen3-4B 的 hidden size），
+    于是 linear_2 被造成 (3584, 1024)，跟 checkpoint 的 (2048, 1024) 对不上，
+    load_state_dict 直接失败。
+
+    另外 checkpoint 里音频塔的 model_type 写作 `qwen3_asr_audio_encoder`，
+    transformers 的 CONFIG_MAPPING 里注册的是 `qwen3_asr_encoder`，差一个词。
+    """
+    import copy
+
+    from transformers import Qwen3ASRConfig
+
+    raw = json.loads((dest / "config.json").read_text(encoding="utf-8"))
+    holder = raw.get("thinker_config") or raw
+    if "audio_config" not in holder or "text_config" not in holder:
+        raise RuntimeError(f"{dest} 的 config.json 缺少 audio_config/text_config")
+
+    ac = copy.deepcopy(holder["audio_config"])
+    if ac.get("model_type") == "qwen3_asr_audio_encoder":
+        ac["model_type"] = "qwen3_asr_encoder"
+    tx = copy.deepcopy(holder["text_config"])
+
+    flat: dict = {"audio_config": ac, "text_config": tx}
+    for k, v in holder.items():
+        if k not in ("audio_config", "text_config", "architectures", "model_type"):
+            flat[k] = v
+    return Qwen3ASRConfig(**flat)
+
+
+def _qwen_map_weights(raw: dict, expected: set[str]) -> dict:
+    """把 checkpoint 的 `thinker.*` 键映射到模型期望的键。
+
+    checkpoint 是 Qwen3-Omni 风格的多模态格式：
+        thinker.audio_tower.conv2d1.weight   → model.audio_tower.conv2d1.weight
+        thinker.model.layers.0...            → model.language_model.layers.0...
+        thinker.audio_tower.proj1/2.*        → model.multi_modal_projector.linear_1/2.*
+        thinker.lm_head.weight               → lm_head.weight
+
+    不做映射的后果不是「报错」，而是 from_pretrained 把 708 个参数全判为 MISSING、
+    用随机初始化顶上——模型照样能跑，转出来的文字看着像模像样但全是错的。
+    这比崩溃危险得多：会污染研究数据，而且用户没有任何提示。
+    """
+    def variants(k: str) -> list[str]:
+        out = [k]
+        if k.startswith("thinker."):
+            rest = k[len("thinker."):]
+            if rest.startswith("model."):
+                out.append("model.language_model." + rest[len("model."):])
+            if rest.startswith("audio_tower.proj1."):
+                out.append("model.multi_modal_projector.linear_1." + rest[len("audio_tower.proj1."):])
+            if rest.startswith("audio_tower.proj2."):
+                out.append("model.multi_modal_projector.linear_2." + rest[len("audio_tower.proj2."):])
+            out.append(f"model.{rest}")
+            out.append(rest)
+        if k.startswith("model."):
+            out.append(k[len("model."):])
+        return out
+
+    mapped: dict = {}
+    for k, v in raw.items():
+        for cand in variants(k):
+            if cand in expected:
+                mapped[cand] = v
+                break
+    return mapped
+
+
+def _qwen_load_model(dest: Path):
+    """加载 Qwen3-ASR 模型，并强制校验权重真的全部命中。
+
+    三条硬性检查，任何一条不过就抛错，绝不返回一个「能跑但输出噪声」的模型：
+      ① 权重映射后不能有缺失；
+      ② 形状必须全部一致；
+      ③ load_state_dict(strict=True)。
+    """
+    import torch
+    from safetensors import safe_open
+    from transformers import Qwen3ASRForConditionalGeneration
+
+    index_path = dest / "model.safetensors.index.json"
+    raw: dict[str, torch.Tensor] = {}
+    if index_path.is_file():
+        index = json.loads(index_path.read_text(encoding="utf-8"))
+        shards = sorted(set((index.get("weight_map") or {}).values()))
+        for shard in shards:
+            with safe_open(str(dest / shard), framework="pt") as f:
+                for k in f.keys():
+                    raw[k] = f.get_tensor(k)
+    else:
+        single = dest / "model.safetensors"
+        if not single.is_file():
+            raise RuntimeError(f"{dest} 里没有 model.safetensors")
+        with safe_open(str(single), framework="pt") as f:
+            for k in f.keys():
+                raw[k] = f.get_tensor(k)
+
+    model = Qwen3ASRForConditionalGeneration(_qwen_build_config(dest))
+    expected = model.state_dict()
+
+    # 已经是模型期望的键就原样用；不是才做映射（兼容将来换成标准格式的权重）
+    if all(k in expected for k in raw):
+        mapped = raw
+    else:
+        mapped = _qwen_map_weights(raw, set(expected))
+
+    missing = set(expected) - set(mapped)
+    if missing:
+        raise RuntimeError(
+            f"Qwen3-ASR 权重映射后仍缺 {len(missing)} 个参数（例如 {sorted(missing)[:3]}）。"
+            f"拒绝用随机权重转写——那样产出的文字看起来正常但全是错的。"
+        )
+    bad = [
+        (k, tuple(v.shape), tuple(expected[k].shape))
+        for k, v in mapped.items()
+        if tuple(v.shape) != tuple(expected[k].shape)
+    ]
+    if bad:
+        raise RuntimeError(
+            f"Qwen3-ASR 有 {len(bad)} 个参数形状不匹配（例如 {bad[:2]}）。"
+            f"通常是 config 与权重版本不一致。"
+        )
+    model.load_state_dict(mapped, strict=True)
+    model.eval()
+    logger.info("[模型] Qwen3-ASR 权重加载完成：%d 个参数，%s", len(mapped), type(model).__name__)
+    return model
+
+
 class Qwen3AsrTranscriber(Transcriber):
     """Qwen3-ASR：中文方言平衡档，官方 Transformers 权重 + CPU 推理。
 
@@ -1003,14 +1227,13 @@ class Qwen3AsrTranscriber(Transcriber):
             _ensure_qwen_asr(self.size)
             _, dest = _qwen_target(self.size)
             import torch
-            from transformers import AutoModelForMultimodalLM, AutoProcessor
 
             torch.set_num_threads(max(1, min(4, os.cpu_count() or 2)))
-            self._processor = AutoProcessor.from_pretrained(str(dest))
-            self._model = AutoModelForMultimodalLM.from_pretrained(
-                str(dest), dtype=torch.float32
-            )
-            self._model.eval()
+            self._processor = _qwen_processor(dest)
+            # 走 _qwen_load_model 而不是 from_pretrained：后者对这份权重的
+            # thinker.* 前缀和 thinker_config 嵌套结构都处理不了，
+            # 会静默用随机权重顶上（详见该函数的注释）。
+            self._model = _qwen_load_model(dest)
             return self._model, self._processor
 
     def _transcribe_chunk(self, samples) -> str:
@@ -1019,6 +1242,11 @@ class Qwen3AsrTranscriber(Transcriber):
         model, processor = self._load()
         # 直接传内存里的 16kHz float32，避免处理器为了读文件再去依赖 librosa。
         inputs = processor.apply_transcription_request(audio=samples)
+        # 兜底：Qwen3ASREncoder 硬性要求梅尔轴长度是 n_window*2（100）的整数倍。
+        # 正常路径由 Qwen3ASRFeatureExtractor 补齐，但上游配置写错成 Whisper 提取器时
+        # 不会补——那会让任意长度的片段随机失败。这里再补一次，
+        # 代价是几十毫秒，换来「不会因为音频恰好 5.46 秒就转写失败」。
+        inputs = _pad_qwen_input_features(inputs, model)
         inputs = inputs.to(model.device, model.dtype)
         with torch.inference_mode():
             generated = model.generate(**inputs, max_new_tokens=256)

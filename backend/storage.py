@@ -9,6 +9,8 @@ import csv
 import json
 import os
 import shutil
+import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -20,6 +22,10 @@ DATA_ROOT = Path(
 SENTENCE_COLUMNS = ["id", "recording_id", "index", "text", "start_ms", "end_ms", "speaker"]
 
 SETTINGS_PATH = DATA_ROOT / "settings.json"
+
+# 按路径划分的进程内读写锁（见 _path_lock）。字典本身也要一把锁保护。
+_path_locks: dict[str, threading.RLock] = {}
+_path_locks_guard = threading.Lock()
 
 # 默认设置：没有登录界面，昵称 + 设备码就是身份；模型选择在设置页随时可改。
 DEFAULT_SETTINGS = {
@@ -51,20 +57,74 @@ def new_id() -> str:
     return _new_id()
 
 
+def _path_lock(path: Path) -> threading.RLock:
+    """取某个文件路径的进程内锁（同路径共用一把，不同路径互不影响）。
+
+    为什么必须有它：os.replace 在 Windows 上要求目标文件没有其他未关闭句柄。
+    本进程里「转写线程写 recording.json」与「HTTP 线程轮询读 recording.json」
+    会高频交错，光靠退避重试只能降低概率——实测读取 3.8 万次时，
+    重试窗口仍会被下一轮读请求连续占满，写入持续失败。
+
+    用一把按路径划分的锁把同一文件的读与写串行化，竞争从「文件系统层面」
+    降到「进程内锁层面」：锁等待是微秒级，不会像重试那样被反复打断。
+    不同录音/不同项目的文件用不同的锁，并发度不受影响。
+    """
+    key = str(path)
+    with _path_locks_guard:
+        lock = _path_locks.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _path_locks[key] = lock
+        return lock
+
+
 def _atomic_write_text(path: Path, text: str) -> None:
     """先写同目录临时文件，再原子替换。
 
     前端在上传后立刻轮询录制详情，而转写线程同时在改写 recording.json；
     直接覆盖写会让并发读读到空文件或半截 JSON（曾导致详情请求断连）。
+
+    os.replace 在 Windows 上不是「永远成功」的：它内部走
+    MoveFileEx(REPLACE_EXISTING)，目标文件此刻只要有**任何**未关闭的句柄
+    （包括另一个线程正在 read_text 读它），就会失败并抛
+        PermissionError: [WinError 5] 拒绝访问
+    用户看到的就是「转写失败」，一次导入直接废掉。
+
+    两道防线：① 同路径的读写用进程内锁串行化（主要手段，消除竞争）；
+    ② 仍然失败时退避重试（防外部程序如杀毒软件瞬时占用）。
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
         tmp.write_text(text, encoding="utf-8")
-        os.replace(tmp, path)
+        lock = _path_lock(path)
+        delay = 0.004
+        last: PermissionError | None = None
+        for attempt in range(12):
+            try:
+                with lock:
+                    os.replace(tmp, path)
+                return
+            except PermissionError as e:
+                last = e
+                if attempt == 11:
+                    break
+                time.sleep(delay)
+                delay = min(delay * 1.7, 0.12)
+        # 重试完仍失败：说清楚是「被占用」，而不是让用户对着
+        # 「WinError 5」和一段随机 uuid 猜。
+        raise PermissionError(
+            f"写入 {path.name} 失败：文件被其他程序或线程占用，重试 12 次仍无法替换。"
+            f"这通常是杀毒软件正在扫描该文件，或同一份数据被两个窗口同时打开。"
+            f"（原始错误：{last}）"
+        ) from last
     finally:
-        if tmp.exists():
-            tmp.unlink()
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            # 临时文件删不掉不该盖住真正的错误
+            pass
 
 
 def _write_json(path: Path, data: dict) -> None:
@@ -74,7 +134,10 @@ def _write_json(path: Path, data: dict) -> None:
 def _read_json(path: Path) -> dict | None:
     if not path.exists():
         return None
-    return json.loads(path.read_text(encoding="utf-8"))
+    # 与写入共用同一把路径锁：Windows 上「读」会持有目标文件的句柄，
+    # 让并发的 os.replace 拿到 WinError 5。读加锁是这条竞态的另一半。
+    with _path_lock(path):
+        return json.loads(path.read_text(encoding="utf-8"))
 
 
 # ---------- 项目 ----------

@@ -572,6 +572,10 @@ function ModelRow({
   const running = job?.status === 'running'
   const failed = job?.status === 'error'
   const stopped = job?.status === 'cancelled'
+  // models 还没拉回来时，status 是 undefined。这时**不能**默认当成 absent——
+  // 首次进设置页会先闪一片「未下载」，几百毫秒后才跳成「已下载」，
+  // 用户会以为模型没下好、去点下载。加载中就该显示加载中。
+  const loading = status === undefined && !job
   // 以磁盘校验结果为准：下载任务说 done 但文件不完整时，不能显示「已下载」。
   const state: ModelState = status?.state ?? (job?.status === 'done' ? 'ready' : 'absent')
   const ready = state === 'ready'
@@ -590,9 +594,11 @@ function ModelRow({
   // 但文件其实是完整的（state=ready）。任务状态是历史，磁盘才是事实——
   // 让人看着「下载失败」去重下 4.7GB 却永远修不好，是这套 UI 最坏的一种状态。
   // 所以只要 ready 就显示已下载；只有真的没就绪时才轮到失败/未下完这些词。
-  const stateLabel = ready
-    ? '已下载'
-    : running
+  const stateLabel = loading
+    ? '读取中…'
+    : ready
+      ? '已下载'
+      : running
       ? `下载中 ${job?.progress ?? 0}%`
       : failed
         ? '下载失败'
@@ -603,7 +609,9 @@ function ModelRow({
             : partial
               ? '未下完'
               : '未下载'
-  const stateTone = ready
+  const stateTone = loading
+    ? { fg: 'var(--text-muted)', bg: 'var(--surface-sunken)' }
+    : ready
     ? { fg: 'var(--success)', bg: 'var(--success-line)' }
     : running || partial || stopped
       ? { fg: 'var(--warning)', bg: 'var(--warning-soft)' }
@@ -813,7 +821,7 @@ function ModelRow({
               <StopIcon size={12} />
             </button>
           )}
-          {!ready && !running && (
+          {!ready && !running && !loading && (
             <button
               onClick={onDownload}
               title={
@@ -842,7 +850,7 @@ function ModelRow({
               {failed || corrupt ? '重试' : partial || stopped ? '续传' : '下载'}
             </button>
           )}
-          {ready && !checked && option.available && (
+          {ready && !checked && option.available && !loading && (
             <button
               onClick={onSelect}
               style={{

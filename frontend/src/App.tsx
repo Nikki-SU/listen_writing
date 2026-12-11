@@ -21,6 +21,7 @@ import ResegmentPanel from './ResegmentPanel'
 import SpeakerPanel from './SpeakerPanel'
 import MergePanel from './MergePanel'
 import TranscriptImport from './TranscriptImport'
+import DropZone, { extOf, isAcceptableFile } from './DropZone'
 import { selectionRangeById, renderRedactedText } from './redaction'
 import './coding/coding.css'
 import {
@@ -418,6 +419,31 @@ export default function App() {
       if (fileInputRef.current) fileInputRef.current.value = ''
     }
   }
+
+  // 拖拽上传：多个文件按顺序逐个上传（后端是单文件接口），
+  // 音频走上传录音，txt/md 等文本走导入逐字稿。
+  const onDropFiles = useCallback(
+    async (files: File[]) => {
+      if (!projectId) return
+      for (const f of files) {
+        const e = extOf(f.name)
+        if (['txt', 'md', 'csv', 'srt', 'vtt'].includes(e)) {
+          try {
+            const text = await f.text()
+            await onImportTranscript(f.name.replace(/\.[^.]+$/, ''), text)
+          } catch (err) {
+            setError(`导入「${f.name}」失败：${String(err)}`)
+          }
+          continue
+        }
+        if (!isAcceptableFile(f)) continue
+        await onUpload(f)
+      }
+    },
+    // onUpload / onImportTranscript 是每次渲染重建的函数，这里只依赖 projectId 即可
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [projectId],
+  )
 
   function onLiveFinished(recordingId: string) {
     setLiveOpen(false)
@@ -818,6 +844,7 @@ export default function App() {
         >
           {error && <div className="workspace-error">{error}</div>}
           {notice && <div className="workspace-notice" onClick={() => setNotice('')}>{notice}</div>}
+          <DropZone onFiles={onDropFiles} disabled={!projectId}>
           <main className="workspace-grid">
             {/* 第 1 列：项目区两态——展开列全部项目选项目；折叠只显当前项目+其材料 */}
             <aside className="workspace-card task-rail scroll-hidden">
@@ -917,6 +944,7 @@ export default function App() {
               </section>
             )}
           </main>
+          </DropZone>
         </div>
       )}
 
