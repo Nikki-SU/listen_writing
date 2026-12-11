@@ -1948,11 +1948,18 @@ class Handler(BaseHTTPRequestHandler):
                 roster.append(into)
             message = f"发言人「{source}」并入「{into}」"
         elif action == "assign":
-            # speaker 允许为空：前端点标签循环时，「未标注」也是一站（清空误标）。
+            # speaker 必须是真实发言人，不接受空值。
+            # 用户明确要求「不要支持未知」：录音里每句话总得有人说，
+            # 「未标注」不是一个有意义的终点状态；把它当成循环里的一站，
+            # 会让用户点几下就莫名其妙把标注清空了。
+            # （真要把误标清掉，走 rename/merge 把整类并走，而不是留空。）
             if "speaker" not in data:
                 self._send_json({"error": "speaker 不能缺失"}, status=400)
                 return
             speaker = str(data.get("speaker") or "").strip()
+            if not speaker:
+                self._send_json({"error": "speaker 不能为空"}, status=400)
+                return
             ids = data.get("sentence_ids")
             if not isinstance(ids, list) or not ids:
                 self._send_json({"error": "sentence_ids 不能为空"}, status=400)

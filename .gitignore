@@ -28,3 +28,6 @@ data/
 /start-mac.command
 /requirements.txt
 /README.md
+# pnpm 会生成这两个文件，但本项目用 npm ci + package-lock.json，不能提交
+frontend/pnpm-lock.yaml
+frontend/pnpm-workspace.yaml
