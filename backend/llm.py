@@ -158,8 +158,10 @@ HF_MIRROR = "https://hf-mirror.com"
 MODELSCOPE = "https://modelscope.cn/models"
 
 
-class Cancelled(Exception):
-    """用户主动停止后台任务（下载 / 纠错 / 整理断句）。"""
+# 用户主动停止后台任务（下载 / 纠错 / 整理断句）。
+# 直接复用 fetch.Cancelled，不再自己定义一份：
+# 两个同名类会让 main.py 只能捕获其中一个，另一条路径的取消被当成失败。
+from fetch import Cancelled  # noqa: E402  （放在这里是因为 import 顺序依赖）
 
 
 def _endpoints(model_key: str | None = None) -> list[str]:

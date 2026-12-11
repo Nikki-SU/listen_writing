@@ -27,6 +27,13 @@ _dead_hosts: dict[str, float] = {}
 
 
 class Cancelled(Exception):
+    """用户主动停止下载。
+
+    这是全项目唯一的「取消」异常。llm.py 曾经自己定义过一个同名类，
+    导致 main.py 只捕获 llm.Cancelled，从 fetch.py 抛出的取消被当成
+    「下载失败」——用户点暂停，界面却显示错误。现在 llm.Cancelled 是
+    本类的别名，两条路径捕获同一个类型，不再有特例。
+    """
     """用户主动停止下载（已下载部分保留，下次可续传）。"""
 
 

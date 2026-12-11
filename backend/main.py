@@ -352,6 +352,9 @@ def models_state() -> dict:
     for key, spec in kb_embed.EMBED_MODELS.items():
         desc = model_state.describe("embed", key)
         embed_items.append({
+            # asr 的 spec 里带 id，llm/embed 的没有——补上让三类结构一致，
+            # 前端才能用同一套逻辑遍历（缺 id 会让通用代码 KeyError）。
+            "id": key,
             **spec,
             "kind": "embed",
             **desc,
@@ -445,68 +448,51 @@ def import_model_file(
 
 
 def _run_model_job(job: dict) -> None:
+    """跑一次模型下载。
+
+    所有模型必须支持暂停——这是同一个功能，不能因为底层下载器不同就有特例。
+    统一约定：每个下载函数都接受 should_stop，且在每个文件/分片边界检查它。
+    """
+    # 三条路径共用的回调，避免各写一份导致行为不一致（历史上 Whisper 漏传
+    # should_stop，结果只有它不能暂停，用户一眼就看出来了）。
+    stop = lambda: job.get("cancel", False)  # noqa: E731
+    status = lambda msg: _set_job(job, message=msg)  # noqa: E731
+    progress = lambda done, total, speed: _set_job(  # noqa: E731
+        job,
+        message=_download_progress_text(done, total, speed),
+        progress=_progress_pct(done, total),
+        received=done,
+        total=total,
+    )
     try:
         key = job["key"]
         if job["kind"] == "embed":
-            # 向量模型与 LLM 共用同一套下载器（断点续传 + 镜像兜底），
-            # 放进同一套任务里前端才能看到进度、也能停止。
             kb_embed.ensure_model(
-                key,
-                on_status=lambda msg: _set_job(job, message=msg),
-                on_progress=lambda done, total, speed: _set_job(
-                    job,
-                    message=_download_progress_text(done, total, speed),
-                    progress=_progress_pct(done, total),
-                    received=done,
-                    total=total,
-                ),
-                should_stop=lambda: job.get("cancel", False),
+                key, on_status=status, on_progress=progress, should_stop=stop
             )
         elif job["kind"] == "asr":
             spec = ASR_MODELS[key]
             engine = spec.get("engine")
             if engine == "sensevoice":
                 ok = transcriber._ensure_sensevoice(
-                    on_status=lambda msg: _set_job(job, message=msg),
-                    on_progress=lambda done, total, speed: _set_job(
-                        job,
-                        message=_download_progress_text(done, total, speed),
-                        progress=_progress_pct(done, total),
-                        received=done,
-                        total=total,
-                    ),
-                    should_stop=lambda: job.get("cancel", False),
+                    on_status=status, on_progress=progress, should_stop=stop
                 )
             elif engine == "qwen3-asr":
                 ok = transcriber._ensure_qwen_asr(
-                    lambda msg: _set_job(job, message=msg, progress=25)
+                    on_status=status, on_progress=progress, should_stop=stop
                 )
             else:
-                _set_job(job, message=f"正在下载 {job['label']}（镜像优先，可断点续传）…", progress=25)
                 ok = transcriber.ensure_whisper_files(
                     spec.get("size"),
-                    on_status=lambda msg: _set_job(job, message=msg),
-                    on_progress=lambda done, total, speed: _set_job(
-                        job,
-                        message=_download_progress_text(done, total, speed),
-                        progress=_progress_pct(done, total),
-                        received=done, total=total,
-                    ),
+                    on_status=status,
+                    on_progress=progress,
+                    should_stop=stop,
                 )
             if not ok:
                 raise RuntimeError("下载失败，请检查网络后重试")
         else:
             llm.ensure_model(
-                key,
-                on_status=lambda msg: _set_job(job, message=msg),
-                on_progress=lambda done, total, speed: _set_job(
-                    job,
-                    message=_download_progress_text(done, total, speed),
-                    progress=_progress_pct(done, total),
-                    received=done,
-                    total=total,
-                ),
-                should_stop=lambda: job.get("cancel", False),
+                key, on_status=status, on_progress=progress, should_stop=stop
             )
         if job.get("cancel"):
             _set_job(job, status="cancelled", message="已停止")

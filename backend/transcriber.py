@@ -555,22 +555,100 @@ def import_sensevoice_file(src: Path, original_name: str = "") -> str:
     return f"已导入 {'、'.join(got)}，SenseVoice 现在可用了"
 
 
-def _ensure_qwen_asr(on_status: Callable[[str], None] | None = None) -> bool:
+def _ensure_qwen_asr(
+    on_status: Callable[[str], None] | None = None,
+    on_progress: Callable[[int, int, float], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
+) -> bool:
+    """下载 Qwen3-ASR-0.6B。
+
+    snapshot_download 本身不支持中途取消，所以用「分文件下载」代替：
+    Qwen3-ASR 是 Transformers 原生权重，由若干 safetensors 分片 + 配置组成，
+    逐个下既能看到进度，也能在每个文件边界检查取消——和 Whisper 的行为一致。
+    这样所有模型的下载都可以暂停，不再有特例。
+    """
     if (QWEN_ASR_DIR / "model.safetensors").is_file():
         return True
     with _MODEL_LOCK:
         if (QWEN_ASR_DIR / "model.safetensors").is_file():
             return True
-        from huggingface_hub import snapshot_download
-
         if on_status:
-            on_status("正在下载 Qwen3-ASR-0.6B（约 1.2GB，首次较慢）…")
-        print("[模型] 正在下载 Qwen3-ASR-0.6B（约 1.2GB，首次较慢）……")
-        snapshot_download(
-            repo_id=QWEN_ASR_REPO,
-            local_dir=str(QWEN_ASR_DIR),
-            allow_patterns=["*.json", "*.safetensors", "*.jinja", "*.txt"],
+            on_status("正在下载 Qwen3-ASR-0.6B（约 1.2GB，可断点续传）…")
+        print("[模型] 正在下载 Qwen3-ASR-0.6B（约 1.2GB）……")
+        try:
+            _download_qwen_asr_files(on_status, on_progress, should_stop)
+        except Exception as e:  # noqa: BLE001 - 失败退回库原生下载
+            import fetch as fetch_mod
+
+            if isinstance(e, fetch_mod.Cancelled):
+                raise
+            print(f"[模型] Qwen3-ASR 分文件下载失败（{e}），改用 huggingface_hub……")
+            from huggingface_hub import snapshot_download
+
+            snapshot_download(
+                repo_id=QWEN_ASR_REPO,
+                local_dir=str(QWEN_ASR_DIR),
+                allow_patterns=["*.json", "*.safetensors", "*.jinja", "*.txt"],
+            )
+    return (QWEN_ASR_DIR / "model.safetensors").is_file()
+
+
+def _download_qwen_asr_files(
+    on_status: Callable[[str], None] | None = None,
+    on_progress: Callable[[int, int, float], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
+) -> bool:
+    """逐个文件下载 Qwen3-ASR（这样每个文件边界都能响应停止）。"""
+    import fetch as fetch_mod
+
+    QWEN_ASR_DIR.mkdir(parents=True, exist_ok=True)
+    # 先问仓库有哪些文件（一次 API 调用，很快）
+    from huggingface_hub import HfApi
+
+    api = HfApi(endpoint=os.environ.get("HF_ENDPOINT") or None)
+    info = api.model_info(QWEN_ASR_REPO, files_metadata=True)
+    wanted: list[tuple[str, int]] = []
+    for sib in info.siblings or []:
+        name = sib.rfilename
+        if not name.endswith((".json", ".safetensors", ".jinja", ".txt")):
+            continue
+        if name.startswith("."):
+            continue
+        wanted.append((name, int(sib.size or 0)))
+    if not wanted:
+        raise RuntimeError("仓库里没找到可下载的权重文件")
+
+    total = sum(size for _, size in wanted) or 1
+    done = 0
+    for name, size in wanted:
+        dest = QWEN_ASR_DIR / name
+        if dest.is_file() and (size == 0 or dest.stat().st_size == size):
+            done += size
+            if on_progress:
+                on_progress(done, total, 0.0)
+            continue
+        if should_stop and should_stop():
+            raise fetch_mod.Cancelled()
+        if on_status:
+            on_status(f"正在下载 Qwen3-ASR · {name}（可断点续传）…")
+        base = done
+        rf = fetch_mod.RemoteFile(
+            name=f"Qwen3-ASR · {name}",
+            repo=QWEN_ASR_REPO,
+            filename=name,
+            size=size,
+            dest=dest,
         )
+        fetch_mod.fetch(
+            rf,
+            on_progress=(
+                lambda d, t, s, _b=base: on_progress(_b + d, total, s)
+                if on_progress
+                else None
+            ),
+            should_stop=should_stop,
+        )
+        done += size
     return (QWEN_ASR_DIR / "model.safetensors").is_file()
 
 
