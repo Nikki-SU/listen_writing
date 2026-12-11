@@ -96,6 +96,9 @@ AUDIO_MIME = {
 # 转写是长任务，用后台线程执行；同一录音不会并发转写两次（上传即单次触发）。
 _transcribe_lock = threading.Lock()
 _transcribing: set[str] = set()  # "project_id/recording_id"
+# 用户点了「停止」的转写：转写循环每段检查一次，看到就提前收尾。
+# 用 set 而不是 Event，是为了让转写线程和 HTTP 线程都不必持有额外对象。
+_cancel_requested: set[str] = set()
 
 # 转写线程与用户编辑都会读改写 sentences.csv：串行化，避免边出边改时互相覆盖。
 _sentence_io_lock = threading.Lock()
@@ -636,15 +639,31 @@ def _run_transcribe(project_id: str, recording_id: str) -> None:
             return
         engine = _get_transcriber(asr_key)
         storage.update_recording(project_id, recording_id, asr_model=asr_key)
+        # 加载模型（几十秒到几分钟）和真正转写是两件完全不同的事，
+        # 必须用不同的状态显示：混在一起用户只看到一个不动的 0%，
+        # 完全不知道是在加载、卡死了、还是已经开始转了。
         storage.set_transcribe(
-            project_id, recording_id, "transcribing", 0,
-            message="正在加载模型并解码音频（首次使用需要下载模型，可能较久）…",
+            project_id, recording_id, "loading", 0,
+            message="正在加载语音模型…",
         )
 
+        # 已经出过句子之后就不能再退回 loading：进度可能还是 0（按段计进度
+        # 时前面几段占比很小），但界面必须已经切到「正在转写」，
+        # 否则用户会看到「加载中」却有几十句内容的矛盾状态。
+        started = [False]
+
         def on_progress(p: int) -> None:
+            if p > 0:
+                started[0] = True
+            if started[0]:
+                storage.set_transcribe(
+                    project_id, recording_id, "transcribing", p,
+                    message=f"正在转写 {p}%",
+                )
+                return
             storage.set_transcribe(
-                project_id, recording_id, "transcribing", p,
-                message="正在转写…" if p > 0 else "正在加载模型并解码音频…",
+                project_id, recording_id, "loading", 0,
+                message="正在解码音频…",
             )
 
         # 边转边出：**每成一句就立刻落盘**。
@@ -686,17 +705,45 @@ def _run_transcribe(project_id: str, recording_id: str) -> None:
         def on_sentence(seg: dict) -> None:
             # 碎片先进合并器；只有「确定成句」的才进落盘队列。
             # 尚未成句的碎片留在 merger 里，等后续碎片或 flush 时吐出。
-            pending.extend(merger.push(seg))
+            newly = merger.push(seg)
+            if newly and not started[0]:
+                # 第一句出来了：立刻切到「正在转写」，不再显示「加载中」
+                started[0] = True
+                storage.set_transcribe(
+                    project_id, recording_id, "transcribing", 0,
+                    message="正在转写 0%",
+                )
+            pending.extend(newly)
             # 每句都立刻落盘，让用户边转边看。
             flush()
 
-        engine.transcribe(audio_path, on_progress, on_sentence)
-        # 转写结束：把合并器里悬着的最后一句也吐出来，再强制落盘。
+        def should_stop() -> bool:
+            return key in _cancel_requested
+
+        # 上传时探测时长可能失败（文件刚写完、PyAV 还没就绪），存成 0.0。
+        # 转写前再补一次：时长只用于界面显示和进度估算，补上能让体验正常。
+        if not recording.get("duration_sec"):
+            dur = _probe_duration_sec(audio_path)
+            if dur > 0:
+                storage.update_recording(project_id, recording_id, duration_sec=round(dur, 2))
+
+        engine.transcribe(audio_path, on_progress, on_sentence, should_stop=should_stop)
+        # 转写结束（或用户点了停止）：把合并器里悬着的最后一句也吐出来，再强制落盘。
+        # 停止时已经转出来的句子必须保留——用户停是为了省时间，不是为了丢成果。
         pending.extend(merger.flush())
         flush(force=True)
 
         with _sentence_io_lock:
             sentences = storage.load_sentences(project_id, recording_id)
+
+        # 用户主动停止：保留已转出的句子，状态标成 stopped，不再做聚类/AI 复查。
+        # 那些步骤要再花几分钟，而用户点停止就是为了马上停。
+        if key in _cancel_requested:
+            storage.set_transcribe(
+                project_id, recording_id, "stopped", 0,
+                message=f"已停止，保留已转出的 {len(sentences)} 句。可以随时继续转写。",
+            )
+            return
 
         # 本地说话人聚类：失败不影响转写，只是不标发言人
         diarize.assign_speakers(audio_path, sentences)
@@ -755,6 +802,7 @@ def _run_transcribe(project_id: str, recording_id: str) -> None:
     finally:
         with _transcribe_lock:
             _transcribing.discard(key)
+            _cancel_requested.discard(key)
 
 
 def _replace_transcript(
@@ -787,11 +835,13 @@ def _replace_transcript(
         # 否则「重新转写」会把已经可读的句子又变回碎片。
         merger = RuleMerger()
 
-        def on_progress(p: int) -> None:
-            storage.set_transcribe(project_id, recording_id, "transcribing", p)
-
-        def on_sentence(seg: dict) -> None:
-            for sentence in merger.push(seg):
+        # 这条路径原来只把句子攒在内存里、转完才一次性落盘，于是「重新转写」
+        # 全程 0 句，用户以为坏了。现在和 _run_transcribe 用同一套策略：
+        # 每成一句立刻落盘，边转边看。
+        def emit(sentences: list[dict]) -> None:
+            if not sentences:
+                return
+            for sentence in sentences:
                 collected.append({
                     "id": storage.new_id(),
                     "recording_id": recording_id,
@@ -801,18 +851,53 @@ def _replace_transcript(
                     "end_ms": sentence["end_ms"],
                     "speaker": sentence.get("speaker", ""),
                 })
+            with _sentence_io_lock:
+                storage.save_sentences(project_id, recording_id, list(collected))
+                storage.save_transcript_md(
+                    project_id, recording_id, _sentences_to_markdown(collected)
+                )
 
-        engine.transcribe(audio_path, on_progress, on_sentence)
-        for sentence in merger.flush():
-            collected.append({
-                "id": storage.new_id(),
-                "recording_id": recording_id,
-                "index": len(collected),
-                "text": sentence["text"],
-                "start_ms": sentence["start_ms"],
-                "end_ms": sentence["end_ms"],
-                "speaker": sentence.get("speaker", ""),
-            })
+        started = [False]
+
+        def on_progress(p: int) -> None:
+            if p > 0:
+                started[0] = True
+            if started[0]:
+                storage.set_transcribe(
+                    project_id, recording_id, "transcribing", p,
+                    message=f"正在转写 {p}%",
+                )
+                return
+            storage.set_transcribe(
+                project_id, recording_id, "loading", 0, message="正在解码音频…"
+            )
+
+        def on_sentence(seg: dict) -> None:
+            newly = merger.push(seg)
+            if newly and not started[0]:
+                started[0] = True
+                storage.set_transcribe(
+                    project_id, recording_id, "transcribing", 0,
+                    message="正在转写 0%",
+                )
+            emit(newly)
+
+        def should_stop() -> bool:
+            return key in _cancel_requested
+
+        storage.set_transcribe(
+            project_id, recording_id, "loading", 0, message="正在加载语音模型…"
+        )
+        engine.transcribe(audio_path, on_progress, on_sentence, should_stop=should_stop)
+        emit(merger.flush())
+
+        # 用户主动停止：保留已转出的句子，状态标成 stopped，不再做聚类与版本提交。
+        if key in _cancel_requested:
+            storage.set_transcribe(
+                project_id, recording_id, "stopped", 0,
+                message=f"已停止，保留已转出的 {len(collected)} 句。可以随时继续转写。",
+            )
+            return
 
         current = (storage.get_recording(project_id, recording_id) or {}).get("version") or {}
         if base_version and current.get("current") != base_version:
@@ -846,6 +931,7 @@ def _replace_transcript(
     finally:
         with _transcribe_lock:
             _transcribing.discard(key)
+            _cancel_requested.discard(key)
 
 
 def _apply_zh_style(sentences: list[dict]) -> list[dict]:
@@ -1789,6 +1875,18 @@ class Handler(BaseHTTPRequestHandler):
             "recording": storage.get_recording(project_id, recording_id),
             "sentences": sentences,
         })
+
+    def _stop_transcribe(self, project_id: str, recording_id: str):
+        """停止正在进行的转写。已转出的句子保留，状态标成 stopped。"""
+        key = f"{project_id}/{recording_id}"
+        with _transcribe_lock:
+            running = key in _transcribing
+            if running:
+                _cancel_requested.add(key)
+        if not running:
+            self._send_json({"status": "not_running"})
+            return
+        self._send_json({"status": "stopping"})
 
     def _retry_transcribe(self, project_id: str, recording_id: str):
         """转写失败 / 用户想重跑时手动重试；旧状态先复位，避免界面卡在 error。"""
@@ -3792,6 +3890,11 @@ class Handler(BaseHTTPRequestHandler):
         m = _match(path, r"^/api/projects/([^/]+)/recordings/([^/]+)/transcribe$")
         if m:
             self._retry_transcribe(*m)
+            return
+
+        m = _match(path, r"^/api/projects/([^/]+)/recordings/([^/]+)/transcribe/stop$")
+        if m:
+            self._stop_transcribe(*m)
             return
 
         m = _match(path, r"^/api/projects/([^/]+)/live$")

@@ -792,8 +792,13 @@ class Transcriber:
         audio_path: str,
         on_progress: Callable[[int], None] | None = None,
         on_sentence: Callable[[dict], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
     ) -> list[dict]:
-        """返回完整句子列表；`on_sentence` 在每识别出一句时立即回调，供边转边出。"""
+        """返回完整句子列表；`on_sentence` 在每识别出一句时立即回调，供边转边出。
+
+        `should_stop` 每处理完一段调用一次；返回 True 就提前收尾，
+        已经转出来的句子保留（用户点「停止」时不该丢掉已完成的成果）。
+        """
         raise NotImplementedError
 
     def needs_download(self) -> bool:
@@ -862,12 +867,15 @@ class FasterWhisperTranscriber(Transcriber):
         audio_path: str,
         on_progress: Callable[[int], None] | None = None,
         on_sentence: Callable[[dict], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
     ) -> list[dict]:
         model = self._load_model()
         segments, info = model.transcribe(audio_path, beam_size=5)
         duration = float(info.duration or 1.0)
         sentences: list[dict] = []
         for seg in segments:
+            if should_stop and should_stop():
+                break
             sentence = {
                 "start_ms": int(round(seg.start * 1000)),
                 "end_ms": int(round(seg.end * 1000)),
@@ -935,6 +943,7 @@ class SenseVoiceTranscriber(Transcriber):
         audio_path: str,
         on_progress: Callable[[int], None] | None = None,
         on_sentence: Callable[[dict], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
     ) -> list[dict]:
         from audio import decode_audio, split_speech
 
@@ -945,7 +954,9 @@ class SenseVoiceTranscriber(Transcriber):
         regions = split_speech(samples)
         sentences: list[dict] = []
         total = max(1, samples.size)
-        for start, end in regions:
+        for index, (start, end) in enumerate(regions):
+            if should_stop and should_stop():
+                break
             stream = recognizer.create_stream()
             stream.accept_waveform(16000, samples[start:end])
             recognizer.decode_stream(stream)
@@ -1274,6 +1285,7 @@ class Qwen3AsrTranscriber(Transcriber):
         audio_path: str,
         on_progress: Callable[[int], None] | None = None,
         on_sentence: Callable[[dict], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
     ) -> list[dict]:
         from audio import decode_audio, split_speech
 
@@ -1283,7 +1295,11 @@ class Qwen3AsrTranscriber(Transcriber):
         regions = split_speech(samples)
         sentences: list[dict] = []
         total = max(1, samples.size)
-        for start, end in regions:
+        for index, (start, end) in enumerate(regions):
+            # 每段开始前检查是否已被要求停止：Qwen 一段要 9 秒，
+            # 这里检查是唯一能让用户及时停下来的位置。
+            if should_stop and should_stop():
+                break
             text = self._transcribe_chunk(samples[start:end])
             if text:
                 sentence = {
@@ -1296,7 +1312,12 @@ class Qwen3AsrTranscriber(Transcriber):
                 if on_sentence:
                     on_sentence(sentence)
             if on_progress:
-                on_progress(min(99, int(end / total * 100)))
+                # 用「已完成段数 / 总段数」而不是音频位置算进度。
+                # 用音频位置算的问题是 int() 向下取整：73 分钟的录音里
+                # 1% 就是 44 秒音频，而 Qwen 每段要 9 秒——进度会几十秒才跳一格，
+                # 用户看到的是「一直 0%/1%」却不知道是不是卡死了。
+                # 按段数算，每转完一段就动一次，节奏和用户看到新句子的节奏一致。
+                on_progress(min(99, int((index + 1) / len(regions) * 100)))
         if on_progress:
             on_progress(100)
         return sentences

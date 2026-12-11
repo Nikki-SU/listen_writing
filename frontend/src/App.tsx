@@ -85,8 +85,12 @@ function statusLabel(status: string): string {
   switch (status) {
     case 'pending':
       return '待转写'
+    case 'loading':
+      return '准备中'
     case 'transcribing':
       return '转写中'
+    case 'stopped':
+      return '已停止'
     case 'done':
       return '已完成'
     case 'error':
@@ -100,7 +104,9 @@ function statusLabel(status: string): string {
 function statusColor(status: string): string {
   switch (status) {
     case 'pending': return 'var(--warning)'
+    case 'loading': return 'var(--text-muted)'
     case 'transcribing': return 'var(--primary)'
+    case 'stopped': return 'var(--warning)'
     case 'done': return 'var(--success)'
     case 'error': return 'var(--danger)'
     default: return 'var(--line-strong)'
@@ -392,7 +398,7 @@ export default function App() {
         const d = await api.fetchRecordingDetail(projectId!, recordingId!)
         if (cancelled) return
         setDetail(d)
-        if (d.transcribe.status === 'pending' || d.transcribe.status === 'transcribing') {
+        if (d.transcribe.status === 'pending' || d.transcribe.status === 'loading' || d.transcribe.status === 'transcribing') {
           // 转写中每 0.5 秒取一次：后端每 3 句或 2 秒落盘，轮询跟上就能尽快看到新句子。
           timer = setTimeout(poll, 500)
         }
@@ -2084,23 +2090,24 @@ function TranscriptPanel({
     )
   }
 
-  // 排队阶段还没内容可看，只给进度；一旦开始出句就进入正文，允许边出边改。
-  if (transcribe.status === 'pending') {
+  // 只有「一句都还没出来」时才用整页进度条挡住。
+  // 曾经这里只看 status==='pending'，于是句子已经出来十几句了、界面还停在
+  // 一个 0% 的进度条上——用户看到「0%」但不知道其实已经在出内容了。
+  // 判断条件必须加上「有没有句子」，而不是只看状态。
+  if ((transcribe.status === 'pending' || transcribe.status === 'loading') && localSentences.length === 0) {
     return (
       <div style={{ marginTop: 40, textAlign: 'center' }}>
         <div style={{ fontSize: 14, color: 'var(--text-secondary)', marginBottom: 12 }}>
-          转写中 {transcribe.progress}%
+          正在准备转写…
         </div>
         <div style={{ width: '60%', margin: '0 auto', height: 8, background: 'var(--surface-sunken)', borderRadius: 4 }}>
           <div
-            style={{ width: `${transcribe.progress}%`, height: 8, background: 'var(--primary)', borderRadius: 4 }}
+            style={{ width: `${Math.max(2, transcribe.progress)}%`, height: 8, background: 'var(--primary)', borderRadius: 4, transition: 'width 300ms' }}
           />
         </div>
-        {transcribe.progress < 5 && (
-          <p style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 12 }}>
-            进度长时间停在 0% 通常是在下载语音模型（首次约 500MB），请保持启动窗口开启。
-          </p>
-        )}
+        <p style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 12 }}>
+          首次使用需要先加载语音模型（约几十秒），加载完会立刻开始出句子。
+        </p>
       </div>
     )
   }
@@ -2373,20 +2380,57 @@ function TranscriptPanel({
           </div>
         )}
 
-        {transcribe.status === 'transcribing' && (
+        {(transcribe.status === 'loading' || transcribe.status === 'transcribing' || transcribe.status === 'stopped') && (
           <div
             style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
               fontSize: 12,
-              color: 'var(--primary)',
-              background: 'var(--info-soft)',
-              border: '1px solid var(--info)',
+              color: transcribe.status === 'stopped' ? 'var(--text-secondary)' : 'var(--primary)',
+              background: transcribe.status === 'stopped' ? 'var(--surface-sunken)' : 'var(--info-soft)',
+              border: `1px solid ${transcribe.status === 'stopped' ? 'var(--line)' : 'var(--info)'}`,
               borderRadius: 6,
               padding: '6px 10px',
               marginBottom: 8,
             }}
           >
-            正在转写 {transcribe.progress}% · 已出 {localSentences.length} 句
-            {transcribe.message ? ` · ${transcribe.message}` : ''}。现在就能先改，后面的句子会继续追加，不会覆盖你的修改。
+            <span style={{ flex: 1 }}>
+              {transcribe.status === 'loading'
+                ? '正在加载语音模型，加载完会立刻开始出句子'
+                : transcribe.status === 'stopped'
+                  ? '已停止'
+                  : `正在转写 ${transcribe.progress}%`}
+              {transcribe.status !== 'loading' && ` · 已出 ${localSentences.length} 句`}
+              {transcribe.message && transcribe.status !== 'loading' ? ` · ${transcribe.message}` : ''}
+              {transcribe.status === 'transcribing'
+                ? '。现在就能先改，后面的句子会继续追加，不会覆盖你的修改。'
+                : ''}
+            </span>
+            {(transcribe.status === 'loading' || transcribe.status === 'transcribing') && (
+              <button
+                onClick={async () => {
+                  try {
+                    await api.stopTranscribe(projectId, recordingId)
+                  } catch (e) {
+                    onError(String(e))
+                  }
+                }}
+                title="停止转写，已转出的句子会保留"
+                style={{
+                  flexShrink: 0,
+                  fontSize: 12,
+                  padding: '3px 12px',
+                  borderRadius: 6,
+                  border: '1px solid var(--line-strong)',
+                  background: 'var(--surface)',
+                  color: 'var(--text-secondary)',
+                  cursor: 'pointer',
+                }}
+              >
+                停止
+              </button>
+            )}
           </div>
         )}
 

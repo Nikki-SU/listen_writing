@@ -1339,6 +1339,18 @@ export async function retryTranscribe(
   )
 }
 
+/** 停止正在进行的转写。已转出的句子保留。 */
+export async function stopTranscribe(
+  projectId: string,
+  recordingId: string,
+): Promise<{ status: string }> {
+  return json(
+    await fetch(`${BACKEND}/api/projects/${projectId}/recordings/${recordingId}/transcribe/stop`, {
+      method: 'POST',
+    }),
+  )
+}
+
 /** AI 智能脱敏建议（不直接改正文）。 */
 export async function suggestRedactions(
   projectId: string,
