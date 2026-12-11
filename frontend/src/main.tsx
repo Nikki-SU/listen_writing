@@ -1,6 +1,9 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
+// tokens.css 必须最先引入：它定义所有设计变量（颜色、字号、间距、圆角、阴影）。
+// 后面所有样式表都依赖这些变量，顺序错了变量会读不到、界面直接变成无样式。
+import './tokens.css'
 import './index.css'
 
 /**

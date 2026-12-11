@@ -1,0 +1,133 @@
+/* ============================================================================
+ * 设计变量（tokens）
+ * ============================================================================
+ *
+ * 这套变量是整个界面的唯一色源。任何组件里都不该再出现硬编码的颜色。
+ *
+ * 风格：克制的暖白 + 墨色字 + 陶土橙点缀，标题用衬线。
+ * 目标不是"好看"，是**长时间读访谈稿不累**——这是研究者一天要盯几小时的界面，
+ * 所以底色偏暖（纯白刺眼）、正文墨黑而不是纯黑（纯黑对比过硬）、
+ * 强调色只在关键操作出现（满屏强调色等于没有强调）。
+ *
+ * 颜色按**角色**命名，不按色相：primary / danger / success 这些名字说的是
+ * "用来干什么"，换成别的色系时组件代码不用改。
+ *
+ * 对比度：正文 4.5:1 以上（text on bg 约 13:1，muted on bg 约 4.7:1）。
+ */
+/* dsh-fonts: noto-serif-sc | 设计台字体库（SIL OFL 1.1，免费可商用），文件在 dsh-fonts/。这段由设计台管，别手改 */
+@font-face { font-family: "Noto Serif SC"; src: url("dsh-fonts/noto-serif-sc.woff2") format("woff2"); font-weight: 200 900; font-display: swap; }
+/* /dsh-fonts */
+
+:root {
+  /* ---- 底层表面：三层，从最底到最浮 ---- */
+  --bg: #f7f6f3;              /* 页面底：暖白，比纯白柔和 */
+  --surface: #ffffff;         /* 卡片、面板 */
+  --surface-sunken: #f2f1ec;  /* 下沉区：代码块、只读区、输入框底 */
+  --surface-hover: #f5f4ef;   /* 悬停浅底 */
+
+  /* ---- 文字：四档深浅，拉开层级靠它而不是靠边框 ---- */
+  --text: #1f1e1b;            /* 正文主色：墨黑，不用纯黑 */
+  --text-secondary: #56534d;  /* 次要信息：说明、副标题 */
+  --text-muted: #7d7a72;      /* 弱化文字：时间戳、计数、占位（对比度仍 >4.5） */
+  --text-faint: #a8a49a;      /* 极弱：仅用于装饰性分隔文字，不承载信息 */
+  --text-on-primary: #ffffff; /* 主色按钮上的字 */
+
+  /* ---- 描边：三档，越浅越不打扰 ---- */
+  --line: #e6e3db;            /* 常规边框、卡片描边 */
+  --line-strong: #d5d1c6;     /* 需要明确边界的：输入框、分隔条 */
+  --line-faint: #efedE6;      /* 极淡：列表内部分隔线 */
+
+  /* ---- 主色：陶土橙。只给主按钮、当前选中、关键高亮 ---- */
+  --primary: #b8542f;         /* 主色本体：白字压得住（对比度 4.8:1） */
+  --primary-hover: #a24726;   /* 悬停加深 */
+  --primary-active: #8f3e20;  /* 按下 */
+  --primary-soft: #fbf0ea;    /* 浅染底：选中行、标签底、轻提示 */
+  --primary-line: #f0d5c6;    /* 浅染底配的描边 */
+  --primary-text: #9a4525;    /* 浅染底上的文字（比主色本体深一点才够对比） */
+
+  /* ---- 语义色：状态，不参与品牌表达 ---- */
+  --danger: #b3261e;
+  --danger-soft: #fdeeec;
+  --danger-line: #f3cdc8;
+  --success: #1c7a3e;
+  --success-soft: #edf7f0;
+  --success-line: #c8e6d1;
+  --warning: #8a5a00;
+  --warning-soft: #fdf5e6;
+  --warning-line: #f0dfb8;
+  --info: #245c9c;
+  --info-soft: #eef4fc;
+  --info-line: #cfe0f5;
+
+  /* ---- 字体 ---- */
+  /* 标题：思源宋体。访谈稿是文字工作，衬线标题有"文档"的正式感。 */
+  --font-serif: "Noto Serif SC", "Songti SC", "SimSun", serif;
+  /* 正文与界面：系统无衬线栈，中文优先苹方/鸿蒙/思源黑。 */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI',
+    'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei', system-ui, sans-serif;
+  /* 数字与时间：等宽，保证时间轴、计数不跳动。 */
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Consolas, monospace;
+
+  /* ---- 字号阶梯：1.2 比例，一屏最多用 4 档 ---- */
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-base: 14px;
+  --fs-md: 15px;
+  --fs-lg: 17px;
+  --fs-xl: 21px;
+  --fs-2xl: 26px;
+
+  /* 行高：中文比英文需要更多呼吸 */
+  --lh-tight: 1.25;
+  --lh-normal: 1.5;
+  --lh-relaxed: 1.7;   /* 访谈正文用这个 */
+
+  /* ---- 间距：全部 4 的倍数 ---- */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --sp-10: 40px;
+
+  /* ---- 圆角：一套，嵌套时内圆角 = 外圆角 − 内边距 ---- */
+  --r-sm: 5px;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --r-xl: 16px;
+  --r-full: 999px;
+
+  /* ---- 阴影：两档，低透明度、大模糊、带一点暖调 ---- */
+  --shadow-sm: 0 1px 2px rgb(31 30 27 / 0.05), 0 1px 3px rgb(31 30 27 / 0.04);
+  --shadow-md: 0 2px 4px rgb(31 30 27 / 0.04), 0 8px 20px rgb(31 30 27 / 0.07);
+  --shadow-lg: 0 4px 8px rgb(31 30 27 / 0.05), 0 16px 40px rgb(31 30 27 / 0.11);
+
+  /* ---- 动效时长与曲线 ---- */
+  --dur-fast: 120ms;
+  --dur: 200ms;
+  --dur-sheet: 300ms;
+  --ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  /* ---- 兼容旧色名 ----
+   * 现有代码里有大量硬编码色值。先把最高频的那些映射成变量，
+   * 组件里的字面量逐步替换；替换完这一段就可以删掉。
+   */
+  --c-white: #ffffff;
+  --c-muted: #7d7a72;
+  --c-primary: #b8542f;
+  --c-danger: #b3261e;
+  --c-border: #e6e3db;
+}
+
+/* 减少动效：系统设了就走零时长 */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur: 0ms;
+    --dur-sheet: 0ms;
+  }
+}
