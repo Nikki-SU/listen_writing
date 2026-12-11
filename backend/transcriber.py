@@ -18,6 +18,7 @@
 """
 
 import importlib.util
+import json
 import logging
 import os
 import shutil
@@ -648,6 +649,13 @@ def _qwen_asr_ready(size: str) -> bool:
     0.6B 是单个 model.safetensors；1.7B 分两片（model-00001-of-00002.safetensors…）。
     判定方式：要么有 model.safetensors，要么有 index.json + 它列出的分片都在。
     只看「目录存在」会重演 Whisper 那个「显示已下载但用不了」的 bug。
+
+    注意 except 只吞「index 文件内容坏了」这一种情况（JSONDecodeError /
+    UnicodeDecodeError / OSError），不要写成 except Exception：
+    这个函数曾经因为模块漏了 import json，NameError 被 except Exception 吞掉，
+    结果 1.7B 权重完整下载了 4.7GB、磁盘校验也是 READY，这里却一直返回 False，
+    导致每次「重下」都瞬间跳到 95% 然后报「下载失败」——而错误信息里
+    一个字节的信息都没有，完全查不出是代码 bug。
     """
     _, d = _qwen_target(size)
     if (d / "model.safetensors").is_file():
@@ -658,7 +666,10 @@ def _qwen_asr_ready(size: str) -> bool:
     try:
         meta = json.loads(index.read_text(encoding="utf-8"))
         shards = sorted(set((meta.get("weight_map") or {}).values()))
-    except Exception:  # noqa: BLE001 - index 坏了就当没下好
+    except (json.JSONDecodeError, UnicodeDecodeError, OSError) as e:
+        # 只有「文件读不了/内容不是 JSON」才算没下好。代码 bug 要往外冒，
+        # 不能伪装成「文件坏了」——那会让人去重下 4.7GB 却永远修不好。
+        logger.warning("[模型] %s 的 index.json 无法解析（%s），按未就绪处理", size, e)
         return False
     if not shards:
         return False
@@ -766,7 +777,11 @@ def _download_qwen_asr_files(
             should_stop=should_stop,
         )
         done += size
-    return (QWEN_ASR_DIR / "model.safetensors").is_file()
+    # 返回「这一档真的就绪了吗」，而不是写死 0.6B 的路径。
+    # 这里原来返回 (QWEN_ASR_DIR / "model.safetensors").is_file()，
+    # 而 QWEN_ASR_DIR 是 0.6B 的目录：下 1.7B 时它永远不存在，
+    # 于是 4.7GB 全下完也返回 False，上层报「下载失败」。
+    return _qwen_asr_ready(size)
 
 
 class Transcriber:

@@ -399,6 +399,28 @@ def _download_progress_text(done: int, total: int, speed: float) -> str:
     return text
 
 
+def _reject_unusable(kind: str, key: str, label: str) -> str:
+    """选模型前的可用性校验；可用返回空串，不可用返回给用户看的原因。
+
+    为什么必须在服务端拦：模型目录里同时存在「已下载好」「下载失败」
+    「下到一半」的档位，光凭 key 在目录里就放行，等于允许用户把转写引擎
+    指到一个残缺文件上，之后每次转写都失败，而且报错发生在录音处理阶段，
+    和「选模型」这个动作隔了很远，用户根本联想不到是模型没下完。
+
+    判定以磁盘实际校验为准（model_state），不信下载任务的历史状态：
+    任务可能因为代码 bug 报 error，而文件其实是完整的。
+    """
+    state = model_state.state_of(kind, key)
+    if state is model_state.ModelState.READY:
+        return ""
+    reason = {
+        model_state.ModelState.ABSENT: "还没有下载",
+        model_state.ModelState.PARTIAL: "没有下载完",
+        model_state.ModelState.CORRUPT: "文件损坏",
+    }.get(state, state.label)
+    return f"「{label}」{reason}，不能选用。请先把它下载完整，再切换到它。"
+
+
 def import_model_file(
     kind: str, key: str, path: str, filename: str, data_b64: str
 ) -> str:
@@ -597,6 +619,21 @@ def _run_transcribe(project_id: str, recording_id: str) -> None:
         # 转写引擎按设置里选中的档位构建；未内置运行时的档位会在这里明确报错，
         # 错误原样写进转写状态，界面能直接看到原因。
         asr_key = storage.get_settings().get("asr_model") or "whisper-small"
+        # 选中的档位可能没下载完（历史版本允许把失败的模型写进设置）。
+        # 在这里拦住并说清楚，比让模型加载阶段抛一个底层异常好得多：
+        # 后者会显示成「转写失败：No such file or directory」，
+        # 用户根本不知道是「模型没下完」，也不知道去哪修。
+        if model_state.state_of("asr", asr_key) is not model_state.ModelState.READY:
+            label = ASR_MODELS.get(asr_key, {}).get("label", asr_key)
+            reason = (
+                f"转写模型「{label}」没有下载完整，无法开始转写。"
+                f"请在「设置 → 转写模型」里把它下载完，或换成别的已就绪模型。"
+            )
+            storage.set_transcribe(
+                project_id, recording_id, "error", 0,
+                error=reason, message=reason,
+            )
+            return
         engine = _get_transcriber(asr_key)
         storage.update_recording(project_id, recording_id, asr_model=asr_key)
         storage.set_transcribe(
@@ -1578,10 +1615,23 @@ class Handler(BaseHTTPRequestHandler):
         if asr is not None and asr not in ASR_MODELS:
             self._send_json({"error": f"未知的转写模型：{asr}"}, status=400)
             return
+        # 只校验「目录里有没有这个名字」是不够的：没下载 / 下载失败 / 文件损坏
+        # 的档位同样在目录里，于是可以被写进设置，之后每次转写都失败。
+        # 选模型的前提是权重真的在磁盘上（以磁盘校验为准，不信任务状态）。
+        if asr is not None:
+            err = _reject_unusable("asr", asr, ASR_MODELS[asr].get("label", asr))
+            if err:
+                self._send_json({"error": err}, status=409)
+                return
         llm_key = data.get("llm_model")
         if llm_key is not None and llm_key not in llm.LLM_MODELS:
             self._send_json({"error": f"未知的 AI 模型：{llm_key}"}, status=400)
             return
+        if llm_key is not None:
+            err = _reject_unusable("llm", llm_key, llm.LLM_MODELS[llm_key].get("label", llm_key))
+            if err:
+                self._send_json({"error": err}, status=409)
+                return
         zh_style = data.get("zh_style")
         if zh_style is not None and zh_style not in ("simplified", "traditional"):
             self._send_json(

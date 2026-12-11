@@ -585,14 +585,19 @@ function ModelRow({
   const [importErr, setImportErr] = useState('')
   const fileRef = useRef<HTMLInputElement | null>(null)
 
-  const stateLabel = running
-    ? `下载中 ${job?.progress ?? 0}%`
-    : failed
-      ? '下载失败'
-      : stopped
-        ? '已停止'
-        : ready
-          ? '已下载'
+  // 状态标签的优先级：磁盘校验结果 > 下载任务的历史状态。
+  // 曾经出现过「已下载」和「下载失败」同时显示：任务因代码 bug 报 error，
+  // 但文件其实是完整的（state=ready）。任务状态是历史，磁盘才是事实——
+  // 让人看着「下载失败」去重下 4.7GB 却永远修不好，是这套 UI 最坏的一种状态。
+  // 所以只要 ready 就显示已下载；只有真的没就绪时才轮到失败/未下完这些词。
+  const stateLabel = ready
+    ? '已下载'
+    : running
+      ? `下载中 ${job?.progress ?? 0}%`
+      : failed
+        ? '下载失败'
+        : stopped
+          ? '已停止'
           : corrupt
             ? '文件损坏'
             : partial

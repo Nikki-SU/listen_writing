@@ -466,13 +466,20 @@ def describe(kind: str, key: str) -> dict:
     """给接口用的完整描述：状态 + 能否重试 + 上次失败原因。
 
     前端只需读 `state`，不要再用 `downloaded` 布尔（那个字段已废弃）。
+
+    关键：`last_error` 只在**真的没就绪**时才返回。
+    磁盘校验已经 READY 却还带着一条「下载失败」，前端就会同时渲染
+    「已下载」和「上次失败：…」，用户看着一个失败的模型被标成已下载、
+    还显示为使用中——这正是把「代码 bug 报错」当成「文件坏了」的后果。
+    文件是事实，失败记录只是历史；事实为就绪时，历史不该再吓人。
     """
     state = state_of(kind, key)
+    ready = state is ModelState.READY
     return {
         "state": state.value,
         "state_label": state.label,
         "retryable": state.retryable,
-        "last_error": last_failure(kind, key),
+        "last_error": "" if ready else last_failure(kind, key),
     }
 
 

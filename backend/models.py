@@ -9,8 +9,8 @@ from dataclasses import dataclass
 
 # 软件版本号：四段独立整数。提交时只 bump 对应段（见《工程纪律.md》第二板块）。
 APP_VERSION = {
-    "frontend": 136,
-    "backend": 87,
+    "frontend": 137,
+    "backend": 88,
     "model": 2,
     "data": 6,
 }
