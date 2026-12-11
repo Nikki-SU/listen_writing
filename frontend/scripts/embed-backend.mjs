@@ -32,7 +32,7 @@ const files = []
 // 少嵌一个就会在用户机器上 ImportError（引导部署实测过），加文件必须同步这里。
 // fetch.py = 统一下载器（镜像优先/断点续传/大小+SHA256 校验）；preflight.py = 后台预下载进度服务。
 // 二者被 main/llm/kb_embed/transcriber 依赖，漏嵌会在用户机器 ImportError。
-for (const f of ['main.py', 'models.py', 'storage.py', 'transcriber.py', 'audio.py', 'diarize.py', 'llm.py', 'collab.py', 'peers.py', 'leaf.py', 'preload.py', 'fetch.py', 'preflight.py', 'kb.py', 'kb_docs.py', 'kb_search.py', 'kb_chat.py', 'kb_embed.py', 'mineru.py', 'transcript_parse.py', 'sentence_merge.py', 'model_state.py']) {
+for (const f of ['main.py', 'models.py', 'storage.py', 'transcriber.py', 'audio.py', 'diarize.py', 'llm.py', 'collab.py', 'peers.py', 'leaf.py', 'preload.py', 'fetch.py', 'preflight.py', 'kb.py', 'kb_docs.py', 'kb_search.py', 'kb_chat.py', 'kb_embed.py', 'mineru.py', 'transcript_parse.py', 'sentence_merge.py', 'model_state.py', 'netenv.py']) {
   files.push({ path: `backend/${f}`, content: normalize(f, readFileSync(join(repoDir, 'backend', f), 'utf8')) })
 }
 // requirements.txt 写到用户文件夹根目录，启动器在根目录执行 pip install -r requirements.txt

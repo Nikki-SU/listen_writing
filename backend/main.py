@@ -22,6 +22,7 @@ import numpy as np
 import audio
 import transcriber
 import model_state
+import netenv
 import collab
 import diarize
 import leaf
@@ -350,6 +351,9 @@ def models_state() -> dict:
         "embed": embed_items,
         "jobs": jobs,
         "runtime": {"llm": llm_ready},
+        # 当前网络环境与生效的源顺序：国内/国外走不同链路，界面可据此说明
+        # 「正在从 ModelScope 下载」而不是让用户猜为什么慢。
+        "network": netenv.describe(),
     }
 
 

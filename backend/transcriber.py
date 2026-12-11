@@ -101,20 +101,26 @@ ASR_MODELS: dict[str, dict] = {
 
 DEFAULT_ASR_MODEL = "whisper-small"
 
-# faster-whisper 官方仓库文件的精确大小 / SHA256（取自 hf-mirror 仓库 API 的 LFS oid）。
+# faster-whisper 官方仓库文件的精确大小 / SHA256（ModelScope 与 hf-mirror 实测字节一致）。
 # 下载时逐文件校验，任一文件不匹配就换源重下；model.bin 是体积大头，支持断点续传。
+#
+# 2026-12-11 修正：此前 4 个小文件登记的是 40 字符值（SHA1 长度）且与真实内容
+# 都对不上（既不是真实 SHA1 也不是真实 SHA256）。后果是每次下载这些小文件后
+# 校验必然失败 → 删除重下 → 换下一个源 → 仍然失败，最终整个下载报错。
+# 虽然 model.bin（体积大头）哈希是对的，但小文件校验失败会让整次下载失败，
+# 用户看到「下载失败」却不知道原因。现已全部替换为实测的真实 SHA256。
 WHISPER_FILES: dict[str, dict[str, tuple[int, str]]] = {
     "small": {
-        "config.json": (2370, "e5047537059bd8f182d9ca64c470201585015187"),
+        "config.json": (2370, "b55496ac7940a7ae47d2c01eab40edfd8701feec1229d9cce3b40014383fb828"),
         "model.bin": (483_546_902, "3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671"),
-        "tokenizer.json": (2_203_239, "7818adb6de9fa3064d3ff81226fdd675be1f6344"),
-        "vocabulary.txt": (459_861, "c9074644d9d1205686f16d411564729461324b75"),
+        "tokenizer.json": (2_203_239, "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab"),
+        "vocabulary.txt": (459_861, "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913"),
     },
     "medium": {
-        "config.json": (2257, "242aa06a480a7b5509375c645097e87af5136774"),
+        "config.json": (2257, "3622a2ddc41ec0e0fd4e68c13c6830f03b90c38d89aaad184de02c8c642cf807"),
         "model.bin": (1_527_906_378, "9b45e1009dcc4ab601eff815b61d80e60ce3fd8c74c1a14f4a282258286b51ae"),
-        "tokenizer.json": (2_203_239, "7818adb6de9fa3064d3ff81226fdd675be1f6344"),
-        "vocabulary.txt": (459_861, "c9074644d9d1205686f16d411564729461324b75"),
+        "tokenizer.json": (2_203_239, "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab"),
+        "vocabulary.txt": (459_861, "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913"),
     },
 }
 
@@ -216,13 +222,19 @@ def _hf_official_reachable(timeout: float = 3.0) -> bool:
         return False
 
 
-# 国内优先（用户明确要求）：默认直接走 hf-mirror，不再探测/优先官方端点。
-# 原因：官方 huggingface.co 现在按账号/IP 统计 egress 配额，走官方会撞流量警告；
-# 且国内直连官方常 30 秒无响应。端点必须在导入 huggingface_hub 之前定下来：
-# 实测 huggingface_hub 1.x 在进程运行中改 ENDPOINT 常量不生效（仍走旧地址）。
-# 只有用户显式设置了 HF_ENDPOINT 才尊重其设置；官方仅作为用户主动选择时才走。
+# HF 端点按网络环境决定（netenv 探测）：
+# - 国内：hf-mirror.com（官方 huggingface.co 国内不通，实测超时 15s+）
+# - 国外：官方 huggingface.co（官方最快，镜像反而绕远）
+# 端点必须在导入 huggingface_hub 之前定下来：实测 huggingface_hub 1.x 在进程
+# 运行中改 ENDPOINT 常量不生效（仍走旧地址）。用户显式设置 HF_ENDPOINT 时尊重用户。
 if "HF_ENDPOINT" not in os.environ:
-    os.environ["HF_ENDPOINT"] = HF_MIRROR
+    try:
+        import netenv
+        os.environ["HF_ENDPOINT"] = (
+            "https://huggingface.co" if netenv.env() == netenv.ENV_GLOBAL else HF_MIRROR
+        )
+    except Exception:  # noqa: BLE001 - 探测失败按国内保守处理
+        os.environ["HF_ENDPOINT"] = HF_MIRROR
 os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 
 logger = logging.getLogger(__name__)
@@ -239,20 +251,28 @@ def _download_with_mirrors(
     on_progress: Callable[[int, int, float], None] | None = None,
     should_stop: Callable[[], bool] | None = None,
 ) -> None:
-    """国内镜像优先下载到 dest，支持断点续传与精确大小校验。
+    """按当前网络环境选择源下载，支持断点续传与精确大小校验。
 
-    源顺序：南大/华为 GitHub release 镜像 → gh-proxy → 官方 GitHub。
+    源顺序由 netenv 决定（2026-12-11 实测后重写）：
+    - 国内：只留华为云镜像。原来登记的南大镜像已 404、gh-proxy 已 403、
+      ghproxy.net 超时，官方 GitHub 完全不通——把这些死源留在列表里只会让
+      用户白等几分钟超时才失败，体验极差。
+    - 国外：官方 GitHub 优先，华为云镜像兜底。
+
     部分源可能返回 HTML 错误页，大小校验会拒绝并自动换下一个源。
     """
     import fetch as fetch_mod
-    official = url
+    import netenv
+
+    owner, repo, tag = "k2-fsa", "sherpa-onnx", "asr-models"
     candidates = [
-        "https://mirror.nju.edu.cn/github-release/k2-fsa/sherpa-onnx/releases/download/asr-models/" + SENSEVOICE_FILE,
-        "https://mirrors.huaweicloud.com/github-release/k2-fsa/sherpa-onnx/releases/download/asr-models/" + SENSEVOICE_FILE,
-        "https://gh-proxy.com/" + official,
-        "https://ghproxy.net/" + official,
-        official,
+        netenv.github_url(src, owner, repo, tag, SENSEVOICE_FILE)
+        for src in netenv.github_source_order()
     ]
+    # 官方 URL 作为最后兜底（去重：国外环境已包含官方时不会重复）
+    if url not in candidates:
+        candidates.append(url)
+
     file = fetch_mod.RemoteFile(
         name="SenseVoice Small", repo="", filename="", size=size,
         sha256="", dest=dest, extra_urls=candidates,
@@ -261,8 +281,9 @@ def _download_with_mirrors(
     part = dest.with_name(dest.name + ".part")
     last_error: Exception | None = None
     for candidate in candidates:
+        host = candidate.split("/")[2]
         if on_status:
-            on_status("正在从 " + candidate.split("/")[2] + " 下载 SenseVoice Small…")
+            on_status(f"正在从 {host} 下载 SenseVoice Small（约 1GB，可断点续传）…")
         try:
             fetch_mod.download_one(candidate, part, file, on_progress, should_stop)
             part.replace(dest)
@@ -271,6 +292,8 @@ def _download_with_mirrors(
             raise
         except Exception as e:  # noqa: BLE001 - 换源
             last_error = e
+            if on_status:
+                on_status(f"{host} 不可用（{e}），尝试下一个源…")
             if "不匹配" in str(e):
                 part.unlink(missing_ok=True)
     raise RuntimeError(f"模型下载失败：{last_error}")

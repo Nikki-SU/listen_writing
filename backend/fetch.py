@@ -56,16 +56,21 @@ class RemoteFile:
 
 
 def model_urls(file: RemoteFile, include_modelscope: bool = True) -> list[str]:
-    """构造有序下载源：ModelScope → hf-mirror → 用户 HF_ENDPOINT → 官方。
+    """构造有序下载源，顺序按当前网络环境决定（见 netenv.py）。
 
-    国内直连 huggingface.co 常常超时，官方永远排在最后兜底。
+    国内：ModelScope → hf-mirror（官方不进列表——国内必然超时，白等 15 秒）
+    国外：huggingface → ModelScope（官方最快；ModelScope 阿里海外节点可用作兜底）
+
+    实测依据（2026-12-11，国内网络）：
+        ModelScope   4–10 MB/s
+        hf-mirror    0.09–0.27 MB/s（慢 30–100 倍）
+        huggingface  超时 15s+
     """
+    import netenv
+
     out: list[str] = []
-    if include_modelscope:
-        out.append(f"{MODELSCOPE}/{file.repo}/resolve/master/{file.filename}")
-    for base in (HF_MIRROR, os.environ.get("HF_ENDPOINT", "").rstrip("/"), HF_OFFICIAL):
-        if base:
-            out.append(f"{base}/{file.repo}/resolve/main/{file.filename}")
+    for source in netenv.hf_source_order(include_modelscope=include_modelscope):
+        out.append(netenv.hf_url(source, file.repo, file.filename))
     out.extend(file.extra_urls)
     # 去重且保序
     seen: set[str] = set()

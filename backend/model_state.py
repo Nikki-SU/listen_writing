@@ -88,6 +88,34 @@ class FileSpec:
 
 _HASH_CHUNK = 1024 * 1024
 
+# SHA256 很贵：1.28GB 的 GGUF 实测要 1.5 秒。前端每 1.5 秒轮询一次 /api/models，
+# 如果每次都重算，模型就绪后磁盘会被持续读满、界面明显卡顿。
+# 用 (路径, mtime_ns, size) 做缓存键：文件没被改动就复用上次结果。
+# 下载完成后文件会被 replace()，mtime 与 size 都会变，缓存自然失效，不会读到旧结论。
+_hash_cache: dict[tuple[str, int, int], str] = {}
+_hash_cache_lock = threading.Lock()
+_HASH_CACHE_MAX = 64
+
+
+def _sha256_cached(path: Path) -> str:
+    try:
+        st = path.stat()
+    except OSError:
+        raise
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    with _hash_cache_lock:
+        hit = _hash_cache.get(key)
+    if hit is not None:
+        return hit
+    value = sha256_of(path)
+    with _hash_cache_lock:
+        if len(_hash_cache) >= _HASH_CACHE_MAX:
+            # 简单淘汰：清掉最早的一半，避免无限增长。
+            for old in list(_hash_cache)[: _HASH_CACHE_MAX // 2]:
+                _hash_cache.pop(old, None)
+        _hash_cache[key] = value
+    return value
+
 
 def sha256_of(path: Path) -> str:
     h = hashlib.sha256()
@@ -152,7 +180,7 @@ def _check_dir(base: Path, specs: list[FileSpec]) -> ModelState:
             continue
         target = base / spec.name
         try:
-            if sha256_of(target) != spec.sha256:
+            if _sha256_cached(target) != spec.sha256:
                 return ModelState.CORRUPT
         except OSError:
             return ModelState.PARTIAL
@@ -180,7 +208,7 @@ def _check_single_file(path: Path, size: int = 0, sha256: str = "") -> ModelStat
         return ModelState.CORRUPT if actual > size else ModelState.PARTIAL
     if sha256:
         try:
-            if sha256_of(path) != sha256.lower():
+            if _sha256_cached(path) != sha256.lower():
                 return ModelState.CORRUPT
         except OSError:
             return ModelState.PARTIAL
