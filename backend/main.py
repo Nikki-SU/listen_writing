@@ -65,7 +65,10 @@ def _self_update_target(rel: str) -> Path | None:
     else:
         if len(parts) != 1 or not (
             rel in ("requirements.txt", "README.md")
-            or rel.endswith((".bat", ".sh", ".command", ".b64"))
+            # .ps1 是 Windows 解压运行时用的脚本，属于引导文件的一部分。
+            # 漏掉它会让自动更新整个失败：只要 payload 里带一个不允许的路径，
+            # 后端就 400 拒绝全部文件，用户点更新永远不生效。
+            or rel.endswith((".bat", ".sh", ".command", ".b64", ".ps1"))
         ):
             return None
     target = (PROJECT_ROOT / rel).resolve()
