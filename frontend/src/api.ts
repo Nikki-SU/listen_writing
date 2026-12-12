@@ -130,17 +130,29 @@ export async function createProject(name: string, description: string): Promise<
   return data.project
 }
 
-// 上传格式白名单，与后端 main.AUDIO_FORMATS 同步（解码由后端 PyAV 内置完成）
-const AUDIO_FORMATS = ['wav', 'mp3', 'm4a', 'wma', 'flac', 'ogg', 'opus', 'aac', 'aiff']
-
+/**
+ * 从文件名取扩展名。
+ *
+ * 这里**故意不做格式白名单**：解码由后端 PyAV（底层 FFmpeg）完成，能解的容器
+ * 有四百多种，MP4 / MOV / MKV / AVI / WebM 里都有音轨，直接就能解出来。
+ * 前端拦一道只会把用户自己的文件挡在外面——很多会议软件录出来就是 MP4。
+ * 真解不出来时由后端报一条清楚的错，而不是在这里瞎猜。
+ */
 function formatOf(filename: string): string {
-  const ext = filename.split('.').pop()?.toLowerCase() || ''
-  return AUDIO_FORMATS.includes(ext) ? ext : ''
+  const name = (filename || '').trim()
+  if (!name.includes('.')) return ''
+  const ext = name.split('.').pop()?.toLowerCase() || ''
+  // 只做最基本的合法性检查：1–8 位字母数字（覆盖 mp4/m4a/webm/aiff/opus…）
+  return /^[a-z0-9]{1,8}$/.test(ext) ? ext : ''
 }
 
 export async function uploadRecording(projectId: string, file: File): Promise<Recording> {
   const fmt = formatOf(file.name)
-  if (!fmt) throw new Error(`不支持的音频格式（支持：${AUDIO_FORMATS.join(' / ')}）`)
+  if (!fmt) {
+    throw new Error(
+      `无法从文件名判断格式：${file.name}。请确认文件有扩展名（如 .mp4 / .m4a / .wav）。`,
+    )
+  }
   // 文件名不能放 HTTP 头：头字段只能是 ISO-8859-1，中文名（如「访谈1.mp3」）会让
   // fetch 直接抛 TypeError（Failed to read the 'headers' property ...）。改放 query，
   // URLSearchParams 会按 UTF-8 百分号编码，后端解码后拿回原名。
