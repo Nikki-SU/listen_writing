@@ -29,6 +29,7 @@ export default function PolishCompare({
   onSpeakerClick,
   onAccept,
   onDismiss,
+  onEditSentence,
   renderText,
   onClose,
   onStop,
@@ -43,6 +44,14 @@ export default function PolishCompare({
   onSpeakerClick?: (s: Sentence, batch: boolean) => void
   onAccept: (sug: PolishSuggestion, override?: string) => void
   onDismiss: (sug: PolishSuggestion) => void
+  /**
+   * 直接改左栏原文并立刻保存。
+   *
+   * 为什么要有这个：AI 纠错只挑它认为错的句子，但人一眼扫过去常常发现
+   * 别的错——这时候不该被迫「先拒绝 AI 建议再找地方改」。左栏就是原文，
+   * 点进去改完即时落盘，AI 那边还能顺便减轻负担。
+   */
+  onEditSentence?: (s: Sentence, text: string) => void | Promise<void>
   renderText: (s: Sentence) => ReactNode
   onClose: () => void
   onStop?: () => void
@@ -51,6 +60,11 @@ export default function PolishCompare({
 }) {
   const [editId, setEditId] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
+  // 左栏原文的就地编辑：和右栏 AI 结果编辑分开，两边可以同时改。
+  const [srcEditId, setSrcEditId] = useState<string | null>(null)
+  const [srcDraft, setSrcDraft] = useState('')
+  // 正在保存的句子 id，用于显示保存中状态，避免连点重复提交。
+  const [savingId, setSavingId] = useState<string | null>(null)
   const [edited, setEdited] = useState<Record<string, string>>({})
   const [picked, setPicked] = useState<Set<string>>(new Set())
 
@@ -121,6 +135,25 @@ export default function PolishCompare({
     setEditId(sid)
     setDraft(edited[sid] ?? current)
   }
+
+  /**
+   * 保存左栏原文的修改。失焦即保存——不让人改完还得再找一个「保存」按钮。
+   * 内容没变就什么都不做，避免每次点击都产生一个版本。
+   */
+  async function commitSourceEdit(s: Sentence) {
+    const next = srcDraft.trim()
+    setSrcEditId(null)
+    setSrcDraft('')
+    if (!next || next === s.text) return
+    if (!onEditSentence) return
+    setSavingId(s.id)
+    try {
+      await onEditSentence(s, next)
+    } finally {
+      setSavingId(null)
+    }
+  }
+
 
   function fmtMs(ms: number) {
     const sec = Math.floor(ms / 1000)
@@ -291,21 +324,64 @@ export default function PolishCompare({
                 ) : (
                   <SpeakerTag speaker={s.speaker} order={order} />
                 )}
-                <div
-                  onClick={() => onSeek(s, false)}
-                  style={{
-                    flex: 1, minWidth: 0, cursor: 'pointer', fontSize: 15, lineHeight: 1.7,
-                    // 冗余碎片：整句标红划掉，一眼看出「这句没信息」
-                    color: filler ? 'var(--danger)' : 'var(--text)',
-                    textDecoration: filler ? 'line-through' : 'none',
-                    textDecorationColor: filler ? 'var(--danger-line)' : undefined,
-                  }}
-                >
-                  {/* 差异大的地方：左栏也标红，方便对照看出「这里被改得面目全非」 */}
-                  {heavy && sug
-                    ? <span style={{ background: 'var(--danger-soft)', color: 'var(--danger)', borderRadius: 3, padding: '0 2px' }}>{s.text}</span>
-                    : renderText(s)}
-                </div>
+                {srcEditId === s.id ? (
+                  /* 左栏就地编辑原文：改完失焦即保存，不用另找保存按钮。 */
+                  <textarea
+                    autoFocus
+                    value={srcDraft}
+                    onChange={(e) => setSrcDraft(e.target.value)}
+                    onBlur={() => { void commitSourceEdit(s) }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        setSrcEditId(null)
+                        setSrcDraft('')
+                      }
+                      // 回车保存（Shift+回车换行）：一句话通常不需要换行。
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault()
+                        void commitSourceEdit(s)
+                      }
+                    }}
+                    title="直接改这句原文；回车或点到别处即保存，Esc 取消"
+                    style={{
+                      flex: 1, minWidth: 0, fontSize: 15, lineHeight: 1.7,
+                      padding: '3px 7px', borderRadius: 5,
+                      border: '1px solid var(--primary)',
+                      background: 'var(--surface)', color: 'var(--text)',
+                      fontFamily: 'inherit', resize: 'vertical', minHeight: 34,
+                    }}
+                  />
+                ) : (
+                  <div
+                    onClick={() => onSeek(s, false)}
+                    onDoubleClick={
+                      onEditSentence
+                        ? (e) => {
+                            e.stopPropagation()
+                            setSrcEditId(s.id)
+                            setSrcDraft(s.text)
+                          }
+                        : undefined
+                    }
+                    title={onEditSentence ? '单击播放；双击直接改这句原文' : '单击播放'}
+                    style={{
+                      flex: 1, minWidth: 0, cursor: 'pointer', fontSize: 15, lineHeight: 1.7,
+                      // 冗余碎片：整句标红划掉，一眼看出「这句没信息」
+                      color: filler ? 'var(--danger)' : 'var(--text)',
+                      textDecoration: filler ? 'line-through' : 'none',
+                      textDecorationColor: filler ? 'var(--danger-line)' : undefined,
+                      opacity: savingId === s.id ? 0.55 : 1,
+                    }}
+                  >
+                    {/* 差异大的地方：左栏也标红，方便对照看出「这里被改得面目全非」 */}
+                    {heavy && sug
+                      ? <span style={{ background: 'var(--danger-soft)', color: 'var(--danger)', borderRadius: 3, padding: '0 2px' }}>{s.text}</span>
+                      : renderText(s)}
+                    {savingId === s.id && (
+                      <span style={{ fontSize: 11, color: 'var(--text-muted)', marginLeft: 6 }}>保存中…</span>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* ---------- 右栏：AI 结果 + 操作 ---------- */}

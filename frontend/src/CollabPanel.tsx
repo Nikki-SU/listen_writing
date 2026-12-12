@@ -1598,6 +1598,11 @@ export default function CollabPanel({
                     onAccept={(sug, override) => acceptAiSuggestion(sug, override)}
                     onDismiss={dismissAiSuggestion}
                     renderText={(s) => localEdits[s.id] ?? s.text}
+                    onEditSentence={(s, text) => {
+                      // 协作侧是评审流程：改动先进本地草稿，由用户决定何时提交 PR，
+                      // 不能像个人录音那样直接落盘。
+                      setLocalEdits((prev) => ({ ...prev, [s.id]: text }))
+                    }}
                     onClose={() => setAiOpen(false)}
                     onStop={() => { void run(async () => { setAiJob(await api.cancelMaterialPolishJob(selected.id, materialView.material.id)) }) }}
                   />

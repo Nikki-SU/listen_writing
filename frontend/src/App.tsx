@@ -1745,6 +1745,30 @@ function TranscriptPanel({
 
 
   // override：用户点铅笔手改后的文字。采纳时用手改版，而不是模型原建议。
+  /**
+   * 直接改左栏原文并立刻保存。
+   *
+   * 和采纳 AI 建议不同：这是用户自己发现的问题，不产生 AI 建议记录，
+   * 但要真的落盘（写新版本），否则一刷新就没了。
+   * 乐观更新 + 失败回滚，跟其他地方保持一致。
+   */
+  async function editSentenceText(s: Sentence, text: string) {
+    const next = text.trim()
+    if (!next || next === s.text) return
+    const snapshot = localSentences
+    setLocalSentences((list) => list.map((x) => (x.id === s.id ? { ...x, text: next } : x)))
+    try {
+      const res = await api.updateSentence(projectId, recordingId, s.id, next, undefined, {
+        advance_to: 1,
+      })
+      setVersion(res.current || version)
+      onError('')
+    } catch (e) {
+      setLocalSentences(snapshot)
+      onError(`保存失败：${String(e).replace(/^Error:\s*/, '')}`)
+    }
+  }
+
   async function acceptSuggestion(item: PolishSuggestion, override?: string) {
     if (!localSentences.some((s) => s.id === item.sentence_id)) return
     const after = (override ?? item.after).trim() || item.after
@@ -2815,6 +2839,7 @@ function TranscriptPanel({
             onSpeakerClick={(s, batch) => { void cycleSentenceSpeaker(s, batch) }}
             onAccept={(sug, override) => { void acceptSuggestion(sug, override) }}
             onDismiss={dismissSuggestion}
+            onEditSentence={(s, text) => editSentenceText(s, text)}
             renderText={renderText}
             onClose={() => setPolishOpen(false)}
             onStop={() => { void stopPolish() }}
