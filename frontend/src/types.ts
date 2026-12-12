@@ -17,7 +17,15 @@ export type Project = {
 }
 
 export type TranscribeStatus = {
-  status: 'pending' | 'loading' | 'transcribing' | 'done' | 'error' | 'stopped'
+  status:
+    | 'pending'
+    | 'loading'
+    | 'transcribing'
+    /** 转写已结束，正在自动整理（说话人 / AI 复查断句 / 繁简统一）。 */
+    | 'postprocessing'
+    | 'done'
+    | 'error'
+    | 'stopped'
   progress: number
   error: string
   /** 阶段说明：加载模型 / 解码 / 正在转写，避免 0% 时看起来像卡死。 */

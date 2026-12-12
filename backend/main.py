@@ -82,7 +82,42 @@ def _self_update_target(rel: str) -> Path | None:
 
 # 上传格式白名单：由 PyAV（faster-whisper 内部解码层）原生解码，用户无需自己转格式。
 # 改这里必须同步：前端 api.formatOf、App.tsx 的 input accept、API_CONTRACT.md R-1。
-AUDIO_FORMATS = ("wav", "mp3", "m4a", "wma", "flac", "ogg", "opus", "aac", "aiff")
+# 上传格式不再用白名单限制。
+#
+# 解码走 PyAV（底层就是 FFmpeg），能解的容器有四百多种，MP4 / MOV / MKV /
+# AVI / WebM / TS 全都能直接解出音轨。原来这里写死九个音频扩展名，把视频
+# 容器全挡在外面——可它们本来就能正常转，转出来的逐字稿跟录音容器毫无关系
+# （后面所有环节都只吃文字，不吃原始文件）。这种限制没有任何收益，只是让
+# 用户对着「不支持该格式」发愁，还得先自己抽音频。
+#
+# 现在的策略：扩展名只要是正常的字母数字就收下，能不能解交给解码器判断。
+# 真解不出来时由 _run_transcribe 报一条清楚的错，而不是在门口瞎拦。
+AUDIO_FORMATS = None  # 保留名字兼容旧引用，不再用于判断
+
+
+def _looks_like_media_filename(filename: str) -> str | None:
+    """从文件名取扩展名。只要像正常扩展名就返回，不做格式白名单判断。"""
+    name = (filename or "").strip()
+    if "." not in name:
+        return None
+    ext = name.rsplit(".", 1)[-1].strip().lower()
+    # 只做最基本的合法性检查：1–8 位字母数字（覆盖 mp4/m4a/webm/mkv/aiff/opus…）
+    if not ext or len(ext) > 8 or not ext.isalnum():
+        return None
+    return ext
+
+# ── 转写进度条的阶段切分 ─────────────────────────────────────────
+# 一次转写其实有四步：转写 → 说话人聚类 → AI 复查断句 → 繁简统一。
+# 原来只把 ASR 的 0–100 原样当进度，于是转写一结束就显示 100%，而后面三步
+# 还要跑几十秒到几分钟，用户看到「100% 却还在转」自然会以为要自己点停止。
+# 现在按实测耗时把整条进度条切开：
+#   · 转写占绝大部分（SenseVoice 17x 实时也要 4 分钟，Qwen 更慢）→ 0–70
+#   · CAM++ 声纹聚类约 12 秒                                        → 70–80
+#   · AI 复查取决于 LLM，几百句要跑几十秒到几分钟                    → 80–98
+#   · 繁简统一是纯字符串，毫秒级                                     → 98–100
+P_TRANSCRIBE_END = 70
+P_SPEAKER_END = 80
+P_REVIEW_END = 98
 
 # <audio> 需要的 MIME；不在表里的用二进制流，浏览器仍能靠扩展名/内容嗅探播放。
 AUDIO_MIME = {
@@ -696,9 +731,13 @@ def _run_transcribe(
             if p > 0:
                 started[0] = True
             if started[0]:
+                # ASR 的 0–100 映射到整条进度条的 0–70，剩下的留给整理阶段。
+                # 显示的是整条流程的百分比，不是「转写进度」——用户关心的是
+                # 这件事还要多久做完，不是转写这一步做到哪了。
+                overall = int(max(0, min(100, p)) * P_TRANSCRIBE_END / 100)
                 storage.set_transcribe(
-                    project_id, recording_id, "transcribing", p,
-                    message=f"正在转写 {p}%",
+                    project_id, recording_id, "transcribing", overall,
+                    message=f"转写中（第 1 步 / 共 4 步）",
                 )
                 return
             storage.set_transcribe(
@@ -803,21 +842,54 @@ def _run_transcribe(
             )
             return
 
-        # 本地说话人聚类：失败不影响转写，只是不标发言人
+        # ── 第 2 步 / 共 4 步：说话人聚类（进度 70–80）──
+        # 失败不影响转写，只是不标发言人。
+        # 整理阶段同样要能停：用户点了停止就得马上停，不能因为「反正在收尾了」
+        # 就把人晾在那里。停下时已转出的句子和已完成的步骤都保留。
+        if key in _cancel_requested:
+            storage.set_transcribe(
+                project_id, recording_id, "stopped", P_TRANSCRIBE_END,
+                message=f"已在整理阶段停止，保留已转出的 {len(sentences)} 句。",
+            )
+            return
+        storage.set_transcribe(
+            project_id, recording_id, "postprocessing", P_TRANSCRIBE_END,
+            message="第 2 步 / 共 4 步：识别说话人…",
+        )
         diarize.assign_speakers(audio_path, sentences)
 
+        # ── 第 3 步 / 共 4 步：AI 复查断句（进度 80–98）──
         # 规则合并已经把碎片并成整句；若本地 AI 运行时就绪，再让模型复查一遍
         # 「有没有断错」。模型只提建议，且只有它明确说错的地方才应用；
         # 运行时未装 / 出错都静默跳过——规则结果已经是可用的。
+        storage.set_transcribe(
+            project_id, recording_id, "postprocessing", P_SPEAKER_END,
+            message="第 3 步 / 共 4 步：AI 复查断句…",
+        )
+
+        def _review_status(text: str) -> None:
+            """AI 复查是分批跑的，把批次进度映射到 80–98。"""
+            import re as _re
+
+            m = _re.search(r"第 (\d+)[–-](\d+) 句", text)
+            if not m:
+                return
+            hi = int(m.group(2))
+            total = max(1, len([s for s in sentences if str(s.get("text") or "").strip()]))
+            frac = min(1.0, hi / total)
+            overall = int(P_SPEAKER_END + (P_REVIEW_END - P_SPEAKER_END) * frac)
+            storage.set_transcribe(
+                project_id, recording_id, "postprocessing", overall,
+                message=f"第 3 步 / 共 4 步：AI 复查断句（{hi}/{total} 句）",
+            )
+
         try:
             if llm.runtime_available() and len(sentences) >= 4:
-                storage.set_transcribe(
-                    project_id, recording_id, "transcribing", 100,
-                    message="正在用本地 AI 复查断句…",
-                )
                 changes = llm.review_segmentation(
                     sentences,
                     storage.get_settings().get("llm_model"),
+                    on_status=_review_status,
+                    should_stop=lambda: key in _cancel_requested,
                 )
                 if changes:
                     reviewed = apply_ai_review(sentences, changes)
@@ -825,9 +897,21 @@ def _run_transcribe(
                         print(f"[AI] 复查断句：{len(changes)} 条建议，"
                               f"{len(sentences)} 句 → {len(reviewed)} 句")
                         sentences = reviewed
+        except llm.Cancelled:
+            # 用户在整理阶段点了停止：保留句子，标成 stopped，可以续传/继续整理。
+            storage.set_transcribe(
+                project_id, recording_id, "stopped", P_REVIEW_END,
+                message=f"已在 AI 复查阶段停止，保留已转出的 {len(sentences)} 句。",
+            )
+            return
         except Exception as e:  # noqa: BLE001 - AI 复查失败不能影响已完成的转写
             print(f"[AI] 复查断句跳过：{e}")
 
+        # ── 第 4 步 / 共 4 步：繁简统一（进度 98–100）──
+        storage.set_transcribe(
+            project_id, recording_id, "postprocessing", P_REVIEW_END,
+            message="第 4 步 / 共 4 步：统一繁简…",
+        )
         # 繁简统一（设置项，默认简体）。放在最后一步：前面的说话人聚类、
         # AI 复查都只看文字内容，不受繁简影响；这里改完直接落盘。
         sentences = _apply_zh_style(sentences)
@@ -2185,7 +2269,7 @@ class Handler(BaseHTTPRequestHandler):
         status = (recording.get("transcribe") or {}).get("status")
         # 边出边改：转写中就允许改已出现的句子，不必等整段跑完。
         # stopped 同理——用户主动停下，句子还在，改句更不能被挡。
-        if status not in ("done", "transcribing", "stopped"):
+        if status not in ("done", "transcribing", "stopped", "postprocessing"):
             self._send_json({"error": "转写尚未开始，暂不能修改"}, status=409)
             return
 
@@ -2286,7 +2370,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         _tr = recording.get("transcribe") or {}
         # done=跑完；stopped=用户中途停但已有句子。两种都能做后处理。
-        if _tr.get("status") not in ("done", "stopped"):
+        if _tr.get("status") not in ("done", "stopped", "postprocessing"):
             self._send_json({"error": "转写尚未完成，暂不能修改"}, status=409)
             return
 
@@ -2460,7 +2544,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         _tr = recording.get("transcribe") or {}
         # done=跑完；stopped=用户中途停但已有句子。两种都能做后处理。
-        if _tr.get("status") not in ("done", "stopped"):
+        if _tr.get("status") not in ("done", "stopped", "postprocessing"):
             self._send_json({"error": "请等转写完成后再识别发言人"}, status=409)
             return
         sentences = storage.load_sentences(project_id, recording_id)
@@ -2558,7 +2642,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         _tr = recording.get("transcribe") or {}
         # done=跑完；stopped=用户中途停但已有句子。两种都能做后处理。
-        if _tr.get("status") not in ("done", "stopped"):
+        if _tr.get("status") not in ("done", "stopped", "postprocessing"):
             self._send_json({"error": "转写尚未完成，暂不能合并句子"}, status=409)
             return
 
@@ -2697,7 +2781,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         _tr = recording.get("transcribe") or {}
         # done=跑完；stopped=用户中途停但已有句子。两种都能做后处理。
-        if _tr.get("status") not in ("done", "stopped"):
+        if _tr.get("status") not in ("done", "stopped", "postprocessing"):
             self._send_json({"error": "转写尚未完成，暂不能脱敏"}, status=409)
             return
         data = self._read_json_body()
@@ -2794,7 +2878,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         _tr = recording.get("transcribe") or {}
         # done=跑完；stopped=用户中途停但已有句子。两种都能做后处理。
-        if _tr.get("status") not in ("done", "stopped"):
+        if _tr.get("status") not in ("done", "stopped", "postprocessing"):
             self._send_json({"error": "转写尚未完成，暂不能删除"}, status=409)
             return
 
@@ -2893,7 +2977,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         _tr = recording.get("transcribe") or {}
         # done=跑完；stopped=用户中途停但已有句子。两种都能做后处理。
-        if _tr.get("status") not in ("done", "stopped"):
+        if _tr.get("status") not in ("done", "stopped", "postprocessing"):
             self._send_json({"error": "转写尚未完成，暂不能进行 AI 纠错"}, status=409)
             return
 
@@ -3263,7 +3347,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         _tr = recording.get("transcribe") or {}
         # done=跑完；stopped=用户中途停但已有句子。两种都能做后处理。
-        if _tr.get("status") not in ("done", "stopped"):
+        if _tr.get("status") not in ("done", "stopped", "postprocessing"):
             self._send_json({"error": "转写尚未完成，暂不能整理断句"}, status=409)
             return
         if storage.get_redactions(project_id, recording_id):
@@ -3422,7 +3506,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         _tr = recording.get("transcribe") or {}
         # done=跑完；stopped=用户中途停但已有句子。两种都能做后处理。
-        if _tr.get("status") not in ("done", "stopped"):
+        if _tr.get("status") not in ("done", "stopped", "postprocessing"):
             self._send_json({"error": "转写尚未完成，暂不能进行 AI 脱敏"}, status=409)
             return
 
@@ -4726,10 +4810,14 @@ class Handler(BaseHTTPRequestHandler):
         q = parse_qs(urlparse(self.path).query)
         filename = (q.get("name") or [self.headers.get("X-Filename") or "recording"])[0]
         fmt = (q.get("format") or [self.headers.get("X-Format") or ""])[0].strip().lower()
-        if fmt not in AUDIO_FORMATS:
-            fmt = _format_from_filename(filename)
+        if not fmt or not fmt.isalnum():
+            # 前端没给格式时从文件名推。两者都拿不到才报错。
+            fmt = _looks_like_media_filename(filename)
         if fmt is None:
-            self._send_json({"error": "unsupported audio format"}, status=400)
+            self._send_json(
+                {"error": "无法确定文件格式，请确认文件有扩展名（如 .mp4 / .m4a / .wav）"},
+                status=400,
+            )
             return
 
         body = self._read_body()
@@ -4750,8 +4838,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def _format_from_filename(filename: str) -> str | None:
-    ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
-    return ext if ext in AUDIO_FORMATS else None
+    """兼容旧调用点：等价于 _looks_like_media_filename。"""
+    return _looks_like_media_filename(filename)
 
 
 def _match(path: str, pattern: str):

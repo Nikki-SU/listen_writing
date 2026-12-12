@@ -90,6 +90,8 @@ function statusLabel(status: string): string {
       return '准备中'
     case 'transcribing':
       return '转写中'
+    case 'postprocessing':
+      return '整理中'
     case 'stopped':
       return '已停止'
     case 'done':
@@ -107,6 +109,7 @@ function statusColor(status: string): string {
     case 'pending': return 'var(--warning)'
     case 'loading': return 'var(--text-muted)'
     case 'transcribing': return 'var(--primary)'
+    case 'postprocessing': return 'var(--primary)'
     case 'stopped': return 'var(--warning)'
     case 'done': return 'var(--success)'
     case 'error': return 'var(--danger)'
@@ -406,7 +409,12 @@ export default function App() {
         const d = await api.fetchRecordingDetail(projectId!, recordingId!)
         if (cancelled) return
         setDetail(d)
-        if (d.transcribe.status === 'pending' || d.transcribe.status === 'loading' || d.transcribe.status === 'transcribing') {
+        if (
+          d.transcribe.status === 'pending' ||
+          d.transcribe.status === 'loading' ||
+          d.transcribe.status === 'transcribing' ||
+          d.transcribe.status === 'postprocessing'
+        ) {
           // 转写中每 0.5 秒取一次：后端每 3 句或 2 秒落盘，轮询跟上就能尽快看到新句子。
           timer = setTimeout(poll, 500)
         }
@@ -1205,7 +1213,9 @@ function ProjectList({
           ref={fileInputRef}
           type="file"
           hidden
-          accept=".wav,.mp3,.m4a,.wma,.flac,.ogg,.opus,.aac,.aiff,audio/wav,audio/mpeg,audio/mp4,audio/x-m4a,audio/flac,audio/ogg,audio/aac"
+          /* 不限格式：解码走 FFmpeg，音视频容器基本都能解出音轨。
+             写死一小串扩展名只会让用户在自己的文件面前选不中它。 */
+          accept="audio/*,video/*,.mp4,.mov,.mkv,.avi,.webm,.flv,.wmv,.m4v,.ts,.mts,.m2ts,.3gp,.mp3,.m4a,.wav,.flac,.aac,.ogg,.opus,.wma,.aiff,.amr,.caf,.au,.ra"
           onChange={(e) => { const f = e.target.files?.[0]; if (f) onUpload(f) }}
         />
         <button onClick={onLive} title="现场录音（新建条目）" aria-label="现场录音" className="rail-fold"><MicIcon /></button>
@@ -2505,7 +2515,10 @@ function TranscriptPanel({
           </div>
         )}
 
-        {(transcribe.status === 'loading' || transcribe.status === 'transcribing' || transcribe.status === 'stopped') && (
+        {(transcribe.status === 'loading' ||
+          transcribe.status === 'transcribing' ||
+          transcribe.status === 'postprocessing' ||
+          transcribe.status === 'stopped') && (
           <div
             style={{
               display: 'flex',
@@ -2525,13 +2538,19 @@ function TranscriptPanel({
                 ? '正在加载语音模型，加载完会立刻开始出句子'
                 : transcribe.status === 'stopped'
                   ? `已停止 · 已出 ${localSentences.length} 句，可从断点继续`
-                  : `正在转写 ${transcribe.progress}% · 已出 ${localSentences.length} 句`}
+                  : transcribe.status === 'postprocessing'
+                    // 转写已经结束，句子齐了，正在自动整理。明确说「不用等/不用点停止」，
+                    // 否则用户看到进度没到 100 会以为还得自己动手。
+                    ? `句子已全部转出（${localSentences.length} 句），正在自动整理 ${transcribe.progress}%`
+                    : `正在转写 ${transcribe.progress}% · 已出 ${localSentences.length} 句`}
               {transcribe.message && transcribe.status !== 'loading' ? ` · ${transcribe.message}` : ''}
               {transcribe.status === 'transcribing'
                 ? '。现在就能先改，后面的句子会继续追加，不会覆盖你的修改。'
                 : ''}
             </span>
-            {(transcribe.status === 'loading' || transcribe.status === 'transcribing') && (
+            {(transcribe.status === 'loading' ||
+              transcribe.status === 'transcribing' ||
+              transcribe.status === 'postprocessing') && (
               <button
                 onClick={async () => {
                   try {

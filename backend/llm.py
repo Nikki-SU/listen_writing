@@ -77,8 +77,8 @@ RESEGMENT_BATCH = 60
 
 # 首批刻意少跑几句：长录音上「整批 16 句」要等 40 秒以上才出现第一条结果，
 # 用户会以为软件卡死。首屏先出几条，之后恢复整批，总耗时几乎不变。
-POLISH_FIRST_BATCH = 4
-RESEGMENT_FIRST_BATCH = 15
+POLISH_FIRST_BATCH = 3
+RESEGMENT_FIRST_BATCH = 6
 
 
 def _batches(items: list[dict], size: int, first: int):
@@ -790,7 +790,7 @@ def resegment(
                 should_stop,
                 temperature=0.1,
                 top_p=0.9,
-                max_tokens=min(4096, max(512, len(batch) * 120)),
+                max_tokens=min(2048, max(256, len(batch) * 48)),
             ))
             groups = _parse_changes(raw) if raw else []
 
@@ -961,7 +961,7 @@ def polish(
                 temperature=0.2,
                 top_p=0.9,
                 # 中文 + JSON 包装下 160 tokens/句偏紧，长句会在数组中间被硬截断。
-                max_tokens=min(3072, max(512, len(batch) * 240)),
+                max_tokens=min(1536, max(256, len(batch) * 96)),
             ))
             if not raw:
                 if on_batch:

@@ -17,7 +17,11 @@ SAMPLE_RATE = 16000
 
 
 def decode_audio(path: str) -> np.ndarray:
-    """把任意支持的音频解码成 16kHz 单声道 float32 波形。"""
+    """把任意音视频文件解码成 16kHz 单声道 float32 波形。
+
+    底层是 FFmpeg，音频格式和视频容器都能解——MP4 / MOV / MKV / AVI / WebM
+    都只是容器，里面照样有音轨，不需要用户先自己抽成 wav。
+    """
     chunks: list[np.ndarray] = []
     with av.open(path) as container:
         stream = next((s for s in container.streams if s.type == "audio"), None)
