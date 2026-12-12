@@ -573,6 +573,13 @@ export async function detectSpeakers(
   speakers: string[]
   current: string
   detected: number
+  /**
+   * 整段音频判出的说话人数。
+   *
+   * 和 detected（句子实际归属的人数）可能不同：转写只覆盖录音一部分时，
+   * 那部分里可能只有一个人连续说话。界面据此解释差别，避免用户以为识别坏了。
+   */
+  audio_speakers?: number
   /** 声纹模型不可用时为 true，界面据此引导去下载。 */
   needModel?: boolean
 }> {

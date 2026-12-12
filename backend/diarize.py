@@ -129,10 +129,15 @@ def assign_speakers(
     audio_path: str,
     sentences: list[dict],
     num_speakers: int | None = None,
+    info: dict | None = None,
 ) -> bool:
     """给句子写入 Speaker 1/2/…，返回是否成功完成聚类。
 
     num_speakers: 用户指定的人数。None = 自动判断。
+    info: 传入一个 dict 时，会写入诊断信息（audio_speakers = 整段音频判出的人数）。
+         为什么需要它：转写可能只覆盖录音的一部分（用户中途停止），那部分里
+         可能只有一个人在连续说话。这时「句子判出 1 人」是对的，但整段音频
+         其实是 2 人——界面要能说清这个差别，否则用户以为识别坏了。
     """
     if len(sentences) < 3:
         return False
@@ -158,6 +163,10 @@ def assign_speakers(
                 [embs[i] for i in valid], durations, valid, len(sentences),
                 num_speakers, pcm=pcm,
             )
+            if info is not None and num_speakers is None:
+                # 记录整段音频判出的人数，供界面解释「句子只归到 1 人」的情况
+                audio_k, _ = _count_speakers_by_sampling(pcm)
+                info["audio_speakers"] = audio_k
         else:
             feats = []
             for s in sentences:

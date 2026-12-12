@@ -2490,7 +2490,10 @@ class Handler(BaseHTTPRequestHandler):
                 return
 
         before = [_sentence_snapshot(s) for s in sentences]
-        if not diarize.assign_speakers(audio_path, sentences, num_speakers=num_speakers):
+        diar_info: dict = {}
+        if not diarize.assign_speakers(
+            audio_path, sentences, num_speakers=num_speakers, info=diar_info
+        ):
             self._send_json({
                 "error": "声纹模型还没下载，无法识别说话人。到设置里下载「说话人声纹（CAM++）」。"
             }, status=409)
@@ -2518,6 +2521,7 @@ class Handler(BaseHTTPRequestHandler):
                 "version": None,
                 "current": current.get("current", ""),
                 "detected": len(roster),
+                "audio_speakers": int(diar_info.get("audio_speakers") or 0),
             })
             return
 
@@ -2543,6 +2547,7 @@ class Handler(BaseHTTPRequestHandler):
             "version": version,
             "current": version["version"],
             "detected": len(roster),
+            "audio_speakers": int(diar_info.get("audio_speakers") or 0),
         })
 
     def _merge_sentences(self, project_id: str, recording_id: str):
