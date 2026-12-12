@@ -73,6 +73,9 @@ export default function PolishCompare({
     [suggestions],
   )
 
+  /** 只标黄、不给改法的存疑句。AI 读不懂，硬改会毁数据，只能让人自己看。 */
+  const isFlag = (sug: PolishSuggestion | undefined): boolean => sug?.kind === 'flag'
+
   // 可操作的行：有 AI 建议的句子 + 判定为冗余碎片的句子
   const actionable = useMemo(() => {
     return sentences.filter((s) => bySentence.has(s.id) || isFillerSentence(s.text))
@@ -373,10 +376,13 @@ export default function PolishCompare({
                       opacity: savingId === s.id ? 0.55 : 1,
                     }}
                   >
-                    {/* 差异大的地方：左栏也标红，方便对照看出「这里被改得面目全非」 */}
-                    {heavy && sug
-                      ? <span style={{ background: 'var(--danger-soft)', color: 'var(--danger)', borderRadius: 3, padding: '0 2px' }}>{s.text}</span>
-                      : renderText(s)}
+                    {/* 存疑句整句标黄：AI 说不清哪里错、也不敢改，让人自己判断。
+                        和「差异大标红」区分开——红是「改得多」，黄是「看不懂」。 */}
+                    {isFlag(sug)
+                      ? <span style={{ background: 'var(--warning-soft, #fdf6e3)', borderBottom: '2px solid var(--warning, #d9a441)', borderRadius: 3, padding: '1px 3px' }}>{s.text}</span>
+                      : heavy && sug
+                        ? <span style={{ background: 'var(--danger-soft)', color: 'var(--danger)', borderRadius: 3, padding: '0 2px' }}>{s.text}</span>
+                        : renderText(s)}
                     {savingId === s.id && (
                       <span style={{ fontSize: 11, color: 'var(--text-muted)', marginLeft: 6 }}>保存中…</span>
                     )}
@@ -419,6 +425,27 @@ export default function PolishCompare({
                           caretColor: 'var(--text)',
                         }}
                       />
+                    ) : isFlag(sug) ? (
+                      /* 存疑句：没有改法，只有「这句可疑」和原因。
+                         不给 ✓ 采纳按钮的语义（没东西可采纳），但仍可标黄保留。 */
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <span
+                          style={{
+                            display: 'inline-flex', alignItems: 'center', gap: 5, alignSelf: 'flex-start',
+                            padding: '2px 9px', borderRadius: 4, fontSize: 12, fontWeight: 600,
+                            background: 'var(--warning-soft, #fdf6e3)',
+                            border: '1px solid var(--warning, #d9a441)',
+                            color: 'var(--text)',
+                          }}
+                        >
+                          ⚑ 存疑，请自己看
+                        </span>
+                        {sug?.reason && (
+                          <span style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+                            {sug.reason}
+                          </span>
+                        )}
+                      </div>
                     ) : (
                       <div style={{ fontSize: 15, lineHeight: 1.7, whiteSpace: 'pre-wrap', color: 'var(--text)' }}>
                         {/* 逐字对比：改动的字标黄；整句几乎全变则标红 */}
@@ -465,6 +492,25 @@ export default function PolishCompare({
                         </button>
                       </>
                     ) : (
+                      isFlag(sug) ? (
+                        /* 存疑句没有「改法」可采纳：只让人确认看过，或自己动手改。 */
+                        <>
+                          <button type="button" onClick={() => onDismiss(sug!)} title="知道了，保留原样" aria-label="知道了"
+                            style={{ ...actBtn, border: '1px solid var(--success-line)', color: 'var(--success)' }}>
+                            <CheckIcon />
+                          </button>
+                          <button type="button" onClick={() => toggleEdit(s.id, sug!.before)}
+                            title={editId === s.id ? '退出编辑（保留修改）' : '自己改这句'} aria-label="自己改"
+                            style={{
+                              ...actBtn,
+                              color: editId === s.id ? 'var(--surface)' : 'var(--text-secondary)',
+                              background: editId === s.id ? 'var(--text)' : 'var(--surface)',
+                              border: '1px solid ' + (editId === s.id ? 'var(--info)' : 'var(--info-line)'),
+                            }}>
+                            <EditIcon size={13} />
+                          </button>
+                        </>
+                      ) : (
                       <>
                         <button type="button" onClick={() => onAccept(sug!, editId === s.id ? draft : edited[s.id])}
                           title="正确（采纳建议）" aria-label="采纳建议"
@@ -486,6 +532,7 @@ export default function PolishCompare({
                           <EditIcon size={13} />
                         </button>
                       </>
+                      )
                     )}
                   </div>
                 )}

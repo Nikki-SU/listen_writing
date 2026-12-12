@@ -328,27 +328,52 @@ def split_think(text: str) -> str:
 
 
 _POLISH_SYSTEM = (
-    "你是中文访谈转写稿的语音识别校对员。任务：找出语音识别（ASR）听错、听漏造成的文字错误，"
-    "把错的字改对。不做文字润色，不把口语改成书面语，不改写句子。"
-    "\n\n【必须改的】只要是把字听错了就要改，不管影不影响理解："
-    "\n- 同音/近音字误识别：他/她/它 混用（指代物品或事情时该用「它」，指人时该用「他/她」）、"
-    "在/再、的/地/得、做/作、那/哪、以/已、即/既 等。"
-    "\n- 专有名词、术语、人名、地名听错（如「饭政治议题」应为「泛政治议题」）。"
-    "\n- 明显错字、乱码、混进来的外文符号。"
+    "你是中文访谈转写稿的语音识别校对员。任务：找出语音识别（ASR）听错、听漏造成的文字错误，把错的字改对。"
+    "不做文字润色，不把口语改成书面语，不改写句子。"
+    "\n\n【第一类：确定听错的，改】"
+    "\n- 同音/近音字误识别。但**只在上下文能确定正确写法时**才改："
+    "「原话」被听成「原画」、「胶头滴管」被听成「浇头地管」这类，必须结合上下文判断，"
+    "上下文不足以确定时不要猜——猜错比不改更糟。"
+    "\n- 指代错乱：指人用他/她，指物或事情用「它」。"
+    "\n- 常见虚词混淆：在/再、的/地/得、做/作、那/哪、以/已、即/既、被/把 等。"
+    "\n- 明显的术语、人名、地名、机构名听错——但专业术语必须格外小心，见下面【第二类】。"
+    "\n- 混进来的乱码、外文符号、明显不是中文的错误字符。"
     "\n- 缺标点导致断句错乱，可以补标点。"
+    "\n\n【第二类：专业术语与专名——不确定就标黄，不要硬改】"
+    "\n实验术语、化学/生物/医学术语、人名、机构名、方言专名，ASR 经常听成音近的常见词。"
+    "\n- 你能**确定**正确写法（如上下文明确、术语很常见）→ 直接改。"
+    "\n- 你**不确定**是什么术语，但能看出这里不像正常表达（比如「浇头地管」这种不成词的组合）→ "
+    "把整句放进 flagged，写清你怀疑哪里有问题、可能是什么，**不要**在 text 里瞎填一个猜测。"
+    "\n- 绝不为了「让句子读起来通顺」而替换术语。读不通顺但可能是原话的，标黄而不是改。"
+    "\n\n【第三类：整句存疑——标黄，不改】"
+    "\n有些句子你读不懂、明显莫名其妙、逻辑断裂、像是一串不相关的词拼起来的，"
+    "你也不知道该怎么改。这种情况**不要硬改、不要猜**，把整句标出来让人自己看。"
+    "\n判断信号：句子读起来不像中文、词与词接不上、突然出现的陌生词、"
+    "语义与上下文完全不搭、术语密集但无法判断对错。"
+    "\n要假设数据并不干净：访谈里有口音、有专业术语、有方言、有背景噪音，"
+    "ASR 出错是常态。宁可多标几条让人看，也不要放过一句看不懂的。"
     "\n\n【绝对不许动的】这些是访谈数据本身，改了就是毁证据："
     "\n- 语气词与口头语：嗯、呃、啊、哦、唉、那个、就是说、然后、就是——一个都不许删，也不许挪位置。"
     "\n- 停顿、重复、口吃、自我更正。"
     "\n- 方言词、说话人的个人用词习惯、口语顺序。"
     "\n- 不许增字、不许删字、不许调换语序、不许把半句话补成完整句。"
-    "\n\n【判断标准】只问一件事：这个字是不是被 ASR 听错了？"
-    "是就改，不是就别碰。哪怕只是「他」应为「它」这种小错，也要改——"
-    "校对的价值就在于把这些小错全找出来。但「我觉得」改成「我认为」这种不是听错，是润色，不许改。"
-    "\n\n输出格式：只输出一个 JSON 数组，元素形如 {\"id\": \"句子id\", \"text\": \"改好后的完整句子\"}。"
-    "\n只包含真正改了字的句子；完全没错的句子不要出现在数组里；整批都没错就输出 []。"
-    "\n示例：输入 \"a\\t非连续性，他每个星期一次\" → 输出 [{\"id\":\"a\",\"text\":\"非连续性，它每个星期一次\"}]"
+    "\n\n【判断标准】只问一件事：这个字是不是被 ASR 听错了？是就改，不是就别碰。"
+    "「我觉得」改成「我认为」不是听错，是润色，不许改。"
+    "\n\n输出格式：只输出一个 JSON 对象，形如 "
+    '{"changes": [{"id": "句子id", "text": "改好后的完整句子"}], '
+    '"flagged": [{"id": "句子id", "reason": "为什么这句看不懂/怀疑哪里错"}]}。'
+    "\n- changes 只放真正改了字的句子；没改的不要出现。"
+    "\n- flagged 放你看不懂、不确定、怀疑术语听错但不该硬改的句子，reason 要说清怀疑点。"
+    "\n- 同一句可以同时出现在 changes（改确定的部分）和 flagged（标出仍存疑的部分）。"
+    "\n- 两个都为空就输出 {\"changes\": [], \"flagged\": []}。"
+    "\n示例：输入 \"a\\t非连续性，他每个星期一次\" → "
+    '{"changes":[{"id":"a","text":"非连续性，它每个星期一次"}],"flagged":[]}'
     "（「他」指实验安排，该用「它」）"
-    "\n示例：输入 \"b\\t呃我觉得嗯这个问题啊\" → 输出 []（语气词和停顿是数据，没有听错的字）"
+    "\n示例：输入 \"b\\t呃我觉得嗯这个问题啊\" → "
+    '{"changes":[],"flagged":[]}'
+    "（语气词和停顿是数据，没有听错的字）"
+    "\n示例：输入 \"c\\t然后你就拿那个浇头地管滴两滴\" → "
+    '{"changes":[],"flagged":[{"id":"c","reason":"「浇头地管」不像正常词，怀疑是实验器材术语（如「胶头滴管」）听错，但不确定，不敢改"}]}'
     "\n不要输出解释，不要包代码块。 /no_think"
 )
 
@@ -454,6 +479,44 @@ def _iter_json_objects(text: str):
             return
         yield text[start:end + 1]
         i = end + 1
+
+
+def _parse_polish_output(raw: str) -> tuple[list[dict], list[dict]]:
+    """解析纠错输出，返回 (changes, flagged)。
+
+    新格式是 {"changes": [...], "flagged": [...]}。老模型可能只回一个数组，
+    这时 flagged 为空、数组当 changes——保持向后兼容，不因为格式变化就丢结果。
+    """
+    text = (raw or "").strip()
+    text = re.sub(r"^```(?:json)?\s*", "", text)
+    text = re.sub(r"\s*```$", "", text).strip()
+    data = None
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        m = re.search(r"\{.*\}", text, flags=re.S)
+        if m:
+            try:
+                data = json.loads(m.group(0))
+            except json.JSONDecodeError:
+                data = None
+
+    if isinstance(data, dict):
+        changes = data.get("changes")
+        flagged = data.get("flagged")
+        out_c = [x for x in (changes or []) if isinstance(x, dict)]
+        out_f = [x for x in (flagged or []) if isinstance(x, dict)]
+        # 有的模型会把 changes 也塞进别的键名，兜一层
+        if not out_c and isinstance(data.get("sentences"), list):
+            out_c = [x for x in data["sentences"] if isinstance(x, dict)]
+        return out_c, out_f
+
+    # 老格式：纯数组，当 changes
+    try:
+        arr = _parse_changes(raw)
+    except RuntimeError:
+        arr = []
+    return [x for x in arr if isinstance(x, dict)], []
 
 
 def _parse_changes(raw: str) -> list[dict]:
@@ -816,17 +879,23 @@ def resegment(
                 if not valid:
                     continue
                 group = batch[first:first + len(ids)]
-                # 不跨过已经带句末标点的碎片：那是完整一句，再并就是错句。
-                cut = len(group)
-                for k in range(len(group) - 1):
-                    if _STRONG_END.search(str(group[k].get("text") or "").strip()):
-                        cut = k + 1
-                        break
-                if cut < len(group):
-                    group = group[:cut]
-                    text = ""  # 模型给的 text 覆盖了被截掉的句子，只能退回逐字拼接
-                else:
-                    text = str(g.get("text") or "")
+
+                # 这里原来有一条「不跨过已经带句末标点的碎片」的硬规则：只要组内
+                # 某一句以句号结尾，就把分组砍到那里。它的本意是防止把两句完整的
+                # 话硬并成一句。
+                #
+                # 但实测（真实 1173 句访谈）这条规则让 AI 合并彻底失效：
+                # 转写阶段的规则合并会把**每一个碎片**都封上「。」（哪怕语义
+                # 明显没说完），于是 1173 句 100% 都以句号结尾，模型给出 6 句
+                # 一组、第一句就命中，cut 立刻变成 1，整组被砍成一句——等于
+                # 一条都没合并，用户看到的就是「AI 合并完全不起作用」。
+                #
+                # 关键区别：转写阶段加的句号是**机械补的**，不代表语义结束；
+                # 模型是在读过整组语义之后才决定合并的，它的判断比「末字是不是
+                # 句号」可靠得多。所以这里改成：模型说并，就并。真正防止
+                # 并错句的约束交给 _merge_group 的「只动标点、不改字」校验，
+                # 以及下面按停顿/发言人/跨度的边界检查。
+                text = str(g.get("text") or "")
 
                 # 模型这一组若仍以逗号/无标点收尾，说明还是半句：继续向后吃碎片，
                 # 直到遇到句末标点（或停顿/长度/发言人边界），不能把半句硬封成句号。
@@ -969,7 +1038,7 @@ def polish(
                 continue
             known = {s["id"]: s for s in batch}
             try:
-                changes = _parse_changes(raw)
+                changes, flagged = _parse_polish_output(raw)
             except RuntimeError as e:
                 # 单批输出坏了不该拖垮整段稿子：记下来继续后面的批次。
                 failed_batches += 1
@@ -997,6 +1066,31 @@ def polish(
                     "index": int(original.get("index", 0)),
                     "before": before,
                     "after": after,
+                    "kind": "change",
+                })
+            # 存疑句：不改字，只标黄让人自己看。
+            # 这类句子模型读不懂或怀疑术语听错，硬改会毁掉原始数据。
+            changed_ids = {s["sentence_id"] for s in suggestions if s.get("kind") == "change"}
+            for item in flagged:
+                sid = str(item.get("id") or "")
+                reason = str(item.get("reason") or "").strip()
+                original = known.get(sid)
+                if original is None:
+                    continue
+                before = str(original.get("text") or "")
+                if not before.strip():
+                    continue
+                # 已经有改动建议的句子不再单独标黄：改动本身就在右栏可见，
+                # 再叠一条只会让人点两遍。除非这条存疑理由说明了别的问题。
+                if sid in changed_ids:
+                    continue
+                suggestions.append({
+                    "sentence_id": sid,
+                    "index": int(original.get("index", 0)),
+                    "before": before,
+                    "after": before,
+                    "kind": "flag",
+                    "reason": reason or "AI 认为这句可能有问题，但不确定该怎么改",
                 })
             if on_batch:
                 on_batch(list(suggestions), min(start + len(batch), len(items)))

@@ -133,6 +133,14 @@ export type PolishSuggestion = {
   index: number
   before: string
   after: string
+  /**
+   * change = 确定听错，给了改法；
+   * flag   = AI 读不懂/怀疑术语听错但不敢改，只标黄让人自己看。
+   * 缺省按 change 处理（兼容旧后端）。
+   */
+  kind?: 'change' | 'flag'
+  /** kind=flag 时说明为什么这句可疑。 */
+  reason?: string
 }
 
 // ---- 局域网协作 ----
