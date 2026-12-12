@@ -4764,18 +4764,26 @@ def _match(path: str, pattern: str):
 
 
 def _recover_interrupted_transcriptions() -> None:
-    """把上次进程被杀/重启留下的 transcribing 状态改成可重试的失败状态。
+    """把上次进程被杀/重启留下的 transcribing 状态改成可续传的停止状态。
 
     转写状态落在 recording.json 里，但真正执行它的线程在内存中；进程退出后线程
     没了，状态却还是“转写中”，于是界面上永远显示转写中、删除也被误拦。
+
+    这里必须恢复成 stopped 而不是 error：断点续传本来就支持，已经转出来的句子
+    都在盘上，进度也在。标成 error + 进度归零 + 提示「重新转写」，等于把用户
+    已经跑了几十分钟的活儿说成失败了，还得重跑一遍——这是设计错误，不是保守。
     """
     for project in storage.list_projects():
         for rec in storage.list_recordings(project["id"]):
-            if (rec.get("transcribe") or {}).get("status") == "transcribing":
-                storage.set_transcribe(
-                    project["id"], rec["id"], "error", 0,
-                    "上次转写被中断（后端重启），请点「重新转写」",
-                )
+            tr = rec.get("transcribe") or {}
+            if tr.get("status") != "transcribing":
+                continue
+            # 保留原进度：续传要从这个位置接着跑，不能归零。
+            keep = int(tr.get("progress") or 0)
+            storage.set_transcribe(
+                project["id"], rec["id"], "stopped", keep,
+                message="后端重启，转写已暂停。已转出的内容都在，点「继续转写」从断点接着跑。",
+            )
 
 
 if __name__ == "__main__":
