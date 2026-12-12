@@ -1915,17 +1915,30 @@ function TranscriptPanel({
     if (hasLabels && !window.confirm('重新识别会覆盖当前发言人标注，并生成一个新版本。继续？')) return
     setDetectingSpeakers(true)
     try {
+      // 人数不预先指定：声纹会自己在整段音频上判出有几个人。
       const res = await api.detectSpeakers(projectId, recordingId)
       setLocalSentences(res.sentences)
       setRoster(res.speakers)
       if (res.current) setVersion(res.current)
       if (res.detected <= 1) {
-        onError('这次只识别出 1 位发言人：如果是单一说话人，这是正确结果；男女对话请确认音频里两人可听见。')
+        // 判出 1 人可能是对的（单人录音，或这段转写里恰好只有一个人连续说话）。
+        // 不要报成错误，而是说明清楚并给出下一步。
+        onError(
+          '这次识别出 1 位发言人。如果这段录音确实只有一个人（或这段转写里只有一个人在说），这是正确结果；' +
+            '如果应该有两位，点「发言人」面板可以手动把句子改到另一个人身上。',
+        )
       } else {
         onError('')
       }
     } catch (e) {
-      onError(`识别发言人失败：${String(e).replace(/^Error:\s*/, '')}`)
+      const msg = String(e).replace(/^Error:\s*/, '')
+      // 声纹模型没下载是最常见的原因，直接引导去下载，而不是让用户对着
+      // 「识别失败」发愁。
+      if (msg.includes('声纹模型') || msg.includes('还没下载')) {
+        onError('识别发言人需要先下载声纹模型（27MB）。到「设置 → 模型」里点「说话人声纹（CAM++）」下载。')
+      } else {
+        onError(`识别发言人失败：${msg}`)
+      }
     } finally {
       setDetectingSpeakers(false)
     }

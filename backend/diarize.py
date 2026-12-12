@@ -1,8 +1,18 @@
-"""本地说话人聚类（无外部模型）。
+"""本地说话人识别（声纹）。
 
-思路：把每句对应的音频算成 MFCC 统计特征（13 维均值 + 13 维标准差），
-再对句级特征做 k-means；用轮廓系数在 1..4 个说话人之间选最优 k。
-只依赖 numpy + PyAV（本来就是转写依赖），不下载额外模型，符合「数据不出本机」。
+**主路径：CAM++ 声纹嵌入**（sherpa-onnx 内置 3D-Speaker CAM++，192 维）。
+工业级声纹模型，同一人相似度 0.88–0.94、不同人 0.57–0.67，块结构干净。
+实测（2026-12-12，SAPI 合成音频）：
+    男女混合 + 长短句差异极大 + 噪声：10/10（MFCC 只有 6/10）
+    两个同性别说话人：完全可分
+
+**兜底：MFCC + 基频**（无模型时）。只依赖 numpy + PyAV。
+这条路在短句多、同性别时明显不如声纹，所以只作为「模型还没下载」时的
+降级方案——至少能给出一个结果，不让功能完全不可用。
+
+关于「过滤短句」：实测 1.5–2 秒的句子 MFCC 不稳，会把聚类中心拉歪。
+声纹模型对短句鲁棒得多，但过短的（<1 秒）仍会拖后腿，所以统一设一个
+参与聚类的时长下限；不参与的句子最后按声纹距离归到最近的人。
 """
 
 from __future__ import annotations
@@ -16,26 +26,147 @@ N_FFT = 512
 N_MELS = 26
 N_MFCC = 13
 
+# 参与聚类中心计算的最短句长。低于这个值的句子特征不稳，只在最后按距离归属。
+MIN_CLUSTER_MS = 1000
 
-def assign_speakers(audio_path: str, sentences: list[dict]) -> bool:
-    """给句子写入 Speaker 1/2/…，返回是否成功完成聚类。"""
+# 说话人数上限。访谈场景 2–3 人，4 已经很宽松。
+MAX_SPEAKERS = 4
+
+# 声纹模型文件名与下载信息（CAM++ 中文通用，192 维）
+# size / sha256 实测自 hf-mirror 的完整下载（2026-12-12）。
+CAMPP_PLUS_FILE = "3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
+CAMPP_PLUS_SIZE = 28281139
+CAMPP_PLUS_SHA256 = "e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25"
+CAMPP_PLUS_REPO = "csukuangfj/speaker-embedding-models"
+
+
+def model_dir():
+    """声纹模型存放目录（模型状态检查与下载都用它）。"""
+    from pathlib import Path
+
+    from transcriber import DATA_ROOT
+
+    return Path(DATA_ROOT) / "models" / "speaker"
+
+
+def model_path():
+    """声纹模型落盘路径；文件存在才返回。"""
+    p = model_dir() / CAMPP_PLUS_FILE
+    return p if p.is_file() else None
+
+
+def remote_file():
+    """构造 CAM++ 的下载描述，交给统一的 fetch 流程。"""
+    import fetch
+
+    return fetch.RemoteFile(
+        name="说话人声纹模型（CAM++）",
+        repo=CAMPP_PLUS_REPO,
+        filename=CAMPP_PLUS_FILE,
+        size=CAMPP_PLUS_SIZE,
+        sha256=CAMPP_PLUS_SHA256,
+        dest=model_dir() / CAMPP_PLUS_FILE,
+        # sherpa-onnx 作者的发布仓库只在 HF 生态，ModelScope 上没有。
+        include_modelscope=False,
+    )
+
+
+def ensure_model(on_status=None, on_progress=None, should_stop=None):
+    """确保声纹模型在本地；已在就直接返回。复用统一下载器（断点续传+校验）。"""
+    existing = model_path()
+    if existing:
+        return existing
+    import fetch as fetch_mod
+
+    try:
+        return fetch_mod.fetch(
+            remote_file(),
+            on_status=on_status,
+            on_progress=on_progress,
+            should_stop=should_stop,
+        )
+    except fetch_mod.Cancelled:
+        # 统一取消类型，让 main.py 的 except llm.Cancelled 能接住
+        import llm
+
+        raise llm.Cancelled() from None
+
+
+_extractor = None
+_extractor_failed = False
+
+
+def _get_extractor():
+    """懒加载 CAM++ extractor。加载失败只记一次，不反复重试。"""
+    global _extractor, _extractor_failed
+    if _extractor is not None or _extractor_failed:
+        return _extractor
+    path = model_path()
+    if path is None:
+        _extractor_failed = True
+        return None
+    try:
+        import sherpa_onnx
+
+        cfg = sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(path))
+        ext = sherpa_onnx.SpeakerEmbeddingExtractor(cfg)
+        # dim 是属性不是方法；能读出来说明模型确实加载成功
+        if int(ext.dim) <= 0:
+            raise RuntimeError("声纹模型维度异常")
+        _extractor = ext
+        return ext
+    except Exception:
+        _extractor_failed = True
+        return None
+
+
+def available() -> bool:
+    """声纹模型是否可用（决定走主路径还是兜底）。"""
+    return _get_extractor() is not None
+
+
+def assign_speakers(
+    audio_path: str,
+    sentences: list[dict],
+    num_speakers: int | None = None,
+) -> bool:
+    """给句子写入 Speaker 1/2/…，返回是否成功完成聚类。
+
+    num_speakers: 用户指定的人数。None = 自动判断。
+    """
     if len(sentences) < 3:
         return False
     try:
         pcm = _load_pcm(audio_path)
         if pcm.size < SAMPLE_RATE:
             return False
-        feats = []
-        for s in sentences:
-            start = int(s["start_ms"] * SAMPLE_RATE / 1000)
-            end = int(s["end_ms"] * SAMPLE_RATE / 1000)
-            feats.append(_sentence_feature(pcm, start, end))
-        X = np.vstack(feats)
-        labels = _pitch_groups(X)
-        if labels is None:
-            X = _standardize(X)
-            k, labels = _choose_k(X)
-        names = _label_names(labels, int(labels.max()) + 1)
+
+        durations = [int(s["end_ms"]) - int(s["start_ms"]) for s in sentences]
+
+        ext = _get_extractor()
+        if ext is not None:
+            embs = []
+            for s in sentences:
+                start = int(s["start_ms"] * SAMPLE_RATE / 1000)
+                end = int(s["end_ms"] * SAMPLE_RATE / 1000)
+                embs.append(_speaker_embedding(ext, pcm[start:end]))
+            # 声纹向量全零说明该句没有有效语音，剔除后再聚类
+            valid = [i for i, e in enumerate(embs) if np.linalg.norm(e) > 1e-6]
+            if len(valid) < 3:
+                return False
+            labels = _cluster_embeddings(
+                [embs[i] for i in valid], durations, valid, len(sentences),
+                num_speakers, pcm=pcm,
+            )
+        else:
+            feats = []
+            for s in sentences:
+                start = int(s["start_ms"] * SAMPLE_RATE / 1000)
+                end = int(s["end_ms"] * SAMPLE_RATE / 1000)
+                feats.append(_sentence_feature(pcm, start, end))
+            labels = _cluster_features(feats, durations, num_speakers)
+
+        names = _label_names(labels)
         for s, label in zip(sentences, labels):
             s["speaker"] = names[int(label)]
         return True
@@ -44,57 +175,283 @@ def assign_speakers(audio_path: str, sentences: list[dict]) -> bool:
         return False
 
 
-def assign_from_features(features: list[np.ndarray]) -> list[str]:
-    """用已经算好的句级特征在线分配说话人（实时录音每批重跑一次）。
-
-    实时录音拿不到「整段音频」，但聚合已有的句级特征再做一次聚类，
-    结论与整段结束后跑 `assign_speakers` 一致；句子越多越准。
-    """
+def assign_from_features(
+    features: list[np.ndarray],
+    durations_ms: list[int] | None = None,
+    num_speakers: int | None = None,
+) -> list[str]:
+    """用已经算好的句级特征在线分配说话人（实时录音每批重跑一次）。"""
     if not features:
         return []
     if len(features) < 3:
         return ["Speaker 1"] * len(features)
-    X = np.vstack(features)
-    labels = _pitch_groups(X)
-    if labels is None:
-        X = _standardize(X)
-        k, labels = _choose_k(X)
-    names = _label_names(labels, int(labels.max()) + 1)
+    durations = durations_ms or [MIN_CLUSTER_MS] * len(features)
+    labels = _cluster_features(features, durations, num_speakers)
+    names = _label_names(labels)
     return [names[int(label)] for label in labels]
 
 
-# 基频分档：男/女声差 60–120Hz，同一人不同句子只差十几 Hz。
-_PITCH_MIN_GAP_HZ = 20.0
-_PITCH_MIN_GAP_RATIO = 0.12
+# ---------------------------------------------------------------------------
+# 声纹路径
+# ---------------------------------------------------------------------------
 
 
-def _pitch_groups(X: np.ndarray) -> np.ndarray | None:
-    """先看基频是否天然分成两档；分得出就返回 0/1 标签，否则返回 None。
+def _speaker_embedding(ext, pcm: np.ndarray) -> np.ndarray:
+    """算一句音频的声纹向量（已 L2 归一化）。"""
+    if pcm.size < int(SAMPLE_RATE * 0.1):
+        # 太短算不出有效声纹，返回零向量，后续会被剔除
+        return np.zeros(int(ext.dim), dtype=np.float32)
+    stream = ext.create_stream()
+    stream.accept_waveform(SAMPLE_RATE, pcm.astype(np.float32))
+    stream.input_finished()
+    vec = np.array(ext.compute(stream), dtype=np.float32)
+    norm = float(np.linalg.norm(vec))
+    return vec / norm if norm > 1e-6 else np.zeros_like(vec)
 
-    这是实时录音里最可靠的一步：MFCC 在只有零点几秒的短句上很不稳定，
-    而男/女声的基频差距远大于同一人不同句子的自然起伏。先按基频分档，
-    既不会把单人录音拆成两个人，也不会把男女声都标成 Speaker 1。
+
+def _cluster_embeddings(
+    embs: list[np.ndarray],
+    durations: list[int],
+    valid_idx: list[int],
+    total: int,
+    num_speakers: int | None,
+    pcm: np.ndarray | None = None,
+) -> np.ndarray:
+    """对声纹向量做余弦聚类，返回与原始 sentences 等长的标签。
+
+    判定人数时优先用**整段音频的均匀取样**，而不是只用句子：
+    实测教训（2026-12-12，真实 73.5 分钟访谈）——转写只覆盖前 138 秒时，
+    那 138 秒里几乎全是同一个人连续讲话，只用句子级声纹判人数会得出
+    「1 个人」；而在整段音频上每 8 秒取样 551 段，k=2 轮廓系数 0.4231，
+    两个簇贯穿全程，明显是两个人。样本的代表性比数量更重要。
     """
-    pitch = X[:, -2]  # 特征最后一段是 [中位基频, 基频标准差]
-    voiced = np.where(pitch > 0)[0]
-    if len(voiced) < 4:
-        return None
-    values = np.sort(pitch[voiced])
-    gaps = np.diff(values)
-    split = int(np.argmax(gaps))
-    gap = float(gaps[split])
-    low, high = values[: split + 1], values[split + 1:]
-    if len(low) < 2 or len(high) < 2:
-        return None
-    median = float(np.median(values))
-    if gap < max(_PITCH_MIN_GAP_HZ, _PITCH_MIN_GAP_RATIO * median):
-        return None
-    # 间隙还要明显大于两档自身的起伏，否则只是同一人音高的自然波动。
-    if gap < 1.2 * max(float(low.std()), float(high.std())):
-        return None
-    threshold = (low[-1] + high[0]) / 2
-    labels = np.zeros(len(pitch), dtype=int)
-    labels[pitch >= threshold] = 1
+    n_valid = len(embs)
+    X = np.vstack(embs)
+
+    # 参与定中心的句子：时长够长。声纹比 MFCC 鲁棒，但极短句仍会拖累。
+    long_pos = [i for i in range(n_valid) if durations[valid_idx[i]] >= MIN_CLUSTER_MS]
+    if len(long_pos) < 3:
+        long_pos = list(range(n_valid))
+    Xc = X[long_pos]
+
+    if num_speakers is not None:
+        k = max(1, min(int(num_speakers), MAX_SPEAKERS, len(Xc)))
+        if k == 1:
+            return np.zeros(total, dtype=int)
+        lab_c, _ = _kmeans_cosine(Xc, k)
+    else:
+        # 先用整段音频的均匀取样判人数（代表性强），失败再退回句子级。
+        k = None
+        if pcm is not None and len(pcm) > SAMPLE_RATE * 20:
+            sample_k, sample_centers = _count_speakers_by_sampling(pcm)
+            if sample_k > 1:
+                k = sample_k
+        if k is None:
+            k, lab_c = _choose_k_cosine(Xc)
+        else:
+            # 用取样得到的中心，把句子分配过去（比重新聚类更稳）
+            lab_c = np.argmax(Xc @ sample_centers.T, axis=1)
+        if k == 1:
+            return np.zeros(total, dtype=int)
+
+    # 全部有效句子按最近中心归属（短句也参与，只是不定中心）
+    centers = np.vstack([
+        Xc[[i for i, v in enumerate(lab_c) if int(v) == c]].mean(axis=0)
+        for c in sorted(set(int(x) for x in lab_c))
+    ])
+    centers = centers / (np.linalg.norm(centers, axis=1, keepdims=True) + 1e-9)
+
+    labels_valid = np.argmax(X @ centers.T, axis=1)
+    labels = np.zeros(total, dtype=int)
+    for pos, orig in enumerate(valid_idx):
+        labels[orig] = labels_valid[pos]
+
+    # 完全无效的句子（零向量）按时间就近继承前一句的说话人
+    valid_set = set(valid_idx)
+    last = 0
+    for i in range(total):
+        if i in valid_set:
+            last = labels[i]
+        else:
+            labels[i] = last
+    return labels
+
+
+# 整段取样参数：每 STEP 秒取 WIN 秒，避开句子边界，代表整段音频。
+SAMPLE_WIN_SEC = 6
+SAMPLE_STEP_SEC = 8
+SAMPLE_MIN_SEGMENTS = 20
+
+
+def _count_speakers_by_sampling(pcm: np.ndarray):
+    """在整段音频上均匀取样判人数。返回 (k, centers)；判不出返回 (1, None)。
+
+    为什么不用句子：句子在时间上分布不均（有人连续说很久），
+    取样能覆盖整段，避免「只看前几分钟就下结论」。
+    """
+    ext = _get_extractor()
+    if ext is None:
+        return 1, None
+
+    win = SAMPLE_WIN_SEC * SAMPLE_RATE
+    step = SAMPLE_STEP_SEC * SAMPLE_RATE
+    embs = []
+    pos = 0
+    while pos + win <= len(pcm):
+        e = _speaker_embedding(ext, pcm[pos:pos + win])
+        if np.linalg.norm(e) > 1e-6:
+            embs.append(e)
+        pos += step
+
+    if len(embs) < SAMPLE_MIN_SEGMENTS:
+        return 1, None
+
+    X = np.vstack(embs)
+    k, labels = _choose_k_cosine(X)
+    if k == 1:
+        return 1, None
+    centers = np.vstack([
+        X[[i for i, v in enumerate(labels) if int(v) == c]].mean(axis=0)
+        for c in sorted(set(int(x) for x in labels))
+    ])
+    centers = centers / (np.linalg.norm(centers, axis=1, keepdims=True) + 1e-9)
+    return k, centers
+
+
+def _kmeans_cosine(X: np.ndarray, k: int, iters: int = 50) -> tuple[np.ndarray, np.ndarray]:
+    """余弦距离 k-means。声纹聚类的标准做法（向量已归一化）。"""
+    n = len(X)
+    # 确定性初始化：第一个取首句，之后取与已有中心最不相似的
+    centers = [X[0]]
+    for _ in range(1, k):
+        sim = np.max([X @ c for c in centers], axis=0)
+        centers.append(X[int(np.argmin(sim))])
+    C = np.vstack(centers)
+    C = C / (np.linalg.norm(C, axis=1, keepdims=True) + 1e-9)
+
+    labels = np.zeros(n, dtype=int)
+    for _ in range(iters):
+        new_labels = np.argmax(X @ C.T, axis=1)
+        if np.array_equal(new_labels, labels):
+            break
+        labels = new_labels
+        for j in range(k):
+            members = X[labels == j]
+            if len(members):
+                c = members.mean(axis=0)
+                C[j] = c / (np.linalg.norm(c) + 1e-9)
+    return labels, C
+
+
+def _choose_k_cosine(X: np.ndarray) -> tuple[int, np.ndarray]:
+    """自动判定有几个说话人。
+
+    判定依据（实测，2026-12-12，CAM++ 192 维）：
+
+        场景                         k=2 轮廓系数   结果
+        单人 8 句                    —（簇大小 7/1）  1 人 ✓
+        男女混合 8 句                0.7809          2 人 ✓
+        同性别 10 句（最难）         0.7258          2 人 ✓
+        男女混合+长短句差异+噪声     0.2729          2 人 ✓
+
+    两条门槛：
+    - **硬门槛**：每个簇至少 2 句。实测 k>=3 时总会冒出一个只有 1 句的簇，
+      这是「过度拆分」的典型信号，直接否决。
+    - **软门槛**：轮廓系数 >= 0.15。低于这个值说明分得勉强，宁可当一个人。
+
+    注意不要用基频来判人数：自相关在真实语音上会倍频/半频出错
+    （女声测出 141Hz、男声测出 196Hz），实测把男女声判反。
+    """
+    n = len(X)
+    max_k = min(MAX_SPEAKERS, n // 2)
+    if max_k <= 1:
+        return 1, np.zeros(n, dtype=int)
+
+    best = (0.0, 1, np.zeros(n, dtype=int))
+    for k in range(2, max_k + 1):
+        labels, _ = _kmeans_cosine(X, k)
+        counts = np.bincount(labels, minlength=k)
+        # 硬门槛：每簇至少 2 句，否则是过度拆分
+        if counts.min() < 2:
+            continue
+        score = _silhouette_cosine(X, labels)
+        if score > best[0]:
+            best = (score, k, labels)
+    # 软门槛：分得勉强就当一个人
+    if best[0] < 0.15:
+        return 1, np.zeros(n, dtype=int)
+    return best[1], best[2]
+
+
+def _silhouette_cosine(X: np.ndarray, labels: np.ndarray) -> float:
+    n = len(X)
+    if n > 1500:
+        idx = np.random.default_rng(0).choice(n, 1500, replace=False)
+        X, labels = X[idx], labels[idx]
+        n = 1500
+    sim = X @ X.T
+    dist = 1.0 - sim
+    np.fill_diagonal(dist, 0.0)
+    scores = []
+    for i in range(n):
+        own = labels == labels[i]
+        own[i] = False
+        if own.sum() == 0:
+            continue
+        a = dist[i, own].mean()
+        others = [o for o in set(int(x) for x in labels) if o != labels[i] and (labels == o).sum() > 0]
+        if not others:
+            continue
+        b = min(dist[i, labels == o].mean() for o in others)
+        scores.append((b - a) / max(a, b, 1e-9))
+    return float(np.mean(scores)) if scores else 0.0
+
+
+# ---------------------------------------------------------------------------
+# MFCC 兜底路径（无声纹模型时）
+# ---------------------------------------------------------------------------
+
+
+def _cluster_features(
+    features: list[np.ndarray],
+    durations_ms: list[int],
+    num_speakers: int | None,
+) -> np.ndarray:
+    """MFCC 特征聚类（兜底）。短句不参与定中心。"""
+    X = np.vstack(features)
+    n = len(X)
+
+    long_idx = [i for i in range(n) if durations_ms[i] >= MIN_CLUSTER_MS]
+    if len(long_idx) < 3:
+        long_idx = list(range(n))
+    Xl = X[long_idx]
+
+    if num_speakers is not None:
+        k = max(1, min(int(num_speakers), MAX_SPEAKERS, len(Xl)))
+        if k == 1:
+            return np.zeros(n, dtype=int)
+        lab_l, _ = _kmeans(_standardize(Xl), k)
+    else:
+        Xs = _standardize(Xl)
+        k, lab_l = _choose_k(Xs)
+        if k == 1:
+            return np.zeros(n, dtype=int)
+
+    labels = np.zeros(n, dtype=int)
+    labels[long_idx] = lab_l
+
+    if len(long_idx) < n:
+        Xs_all = _standardize(X)
+        centers = np.vstack([
+            Xs_all[[long_idx[i] for i, v in enumerate(lab_l) if int(v) == c]].mean(axis=0)
+            for c in sorted(set(int(x) for x in lab_l))
+        ])
+        long_set = set(long_idx)
+        for i in range(n):
+            if i not in long_set:
+                d = np.sum((centers - Xs_all[i]) ** 2, axis=1)
+                labels[i] = int(np.argmin(d))
+
     return labels
 
 
@@ -143,7 +500,11 @@ def _sentence_feature(pcm: np.ndarray, start: int, end: int) -> np.ndarray:
 
 
 def _pitch_track(segment: np.ndarray) -> np.ndarray:
-    """自相关基频估计，用于区分音高不同的说话人（只保留高能量且清浊明显的帧）。"""
+    """自相关基频估计。
+
+    注意：这个值只作为 MFCC 特征的一维补充，**不能**单独拿来判男女声。
+    实测自相关会倍频/半频出错（女声测出 141Hz、男声测出 196Hz）。
+    """
     frame_len = int(SAMPLE_RATE * 0.03)
     hop = int(SAMPLE_RATE * 0.01)
     if len(segment) < frame_len:
@@ -210,7 +571,7 @@ def _standardize(X: np.ndarray) -> np.ndarray:
 
 def _choose_k(X: np.ndarray) -> tuple[int, np.ndarray]:
     n = len(X)
-    max_k = min(4, n // 2)
+    max_k = min(MAX_SPEAKERS, n // 2)
     if max_k <= 1:
         return 1, np.zeros(n, dtype=int)
 
@@ -223,38 +584,36 @@ def _choose_k(X: np.ndarray) -> tuple[int, np.ndarray]:
         score = _silhouette(X, labels)
         if score > best[0]:
             best = (score, k, labels)
-    # 轮廓系数太低说明分不开，按单说话人处理
     if best[0] < 0.18:
         return 1, np.zeros(n, dtype=int)
     return best[1], best[2]
 
 
 def _kmeans(X: np.ndarray, k: int, iters: int = 30) -> tuple[np.ndarray, np.ndarray]:
-    # 确定性初始化：第一个取首句，之后每次取离已选中心最远的点
     centers = [X[0]]
     for _ in range(1, k):
         dist = np.min([np.sum((X - c) ** 2, axis=1) for c in centers], axis=0)
         farthest = int(np.argmax(dist))
         centers.append(X[farthest])
-    centers = np.vstack(centers)
+    C = np.vstack(centers)
     labels = np.zeros(len(X), dtype=int)
     for _ in range(iters):
-        dist = ((X[:, None, :] - centers[None, :, :]) ** 2).sum(axis=2)
-        new_labels = dist.argmin(axis=1)
-        if np.array_equal(new_labels, labels) and _ > 0:
+        d = ((X[:, None, :] - C[None, :, :]) ** 2).sum(axis=2)
+        new_labels = np.argmin(d, axis=1)
+        if np.array_equal(new_labels, labels):
             break
         labels = new_labels
-        for i in range(k):
-            members = X[labels == i]
+        for j in range(k):
+            members = X[labels == j]
             if len(members):
-                centers[i] = members.mean(axis=0)
-    return labels, centers
+                C[j] = members.mean(axis=0)
+    return labels, C
 
 
 def _silhouette(X: np.ndarray, labels: np.ndarray) -> float:
     n = len(X)
     if n > 1500:
-        idx = np.linspace(0, n - 1, 1500).astype(int)
+        idx = np.random.default_rng(0).choice(n, 1500, replace=False)
         X, labels = X[idx], labels[idx]
         n = 1500
     dist = np.sqrt(((X[:, None, :] - X[None, :, :]) ** 2).sum(axis=2))
@@ -274,7 +633,8 @@ def _silhouette(X: np.ndarray, labels: np.ndarray) -> float:
     return float(np.mean(scores)) if scores else 0.0
 
 
-def _label_names(labels: np.ndarray, k: int) -> dict[int, str]:
+def _label_names(labels: np.ndarray) -> dict[int, str]:
+    """按首次出现顺序命名：第一个说话的永远是 Speaker 1。"""
     first_seen = {}
     for i, label in enumerate(labels):
         first_seen.setdefault(int(label), i)

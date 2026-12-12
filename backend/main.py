@@ -24,6 +24,7 @@ import transcriber
 import model_state
 import netenv
 import collab
+import codebook_md
 import diarize
 import leaf
 import llm
@@ -110,6 +111,13 @@ _sentence_io_lock = threading.Lock()
 # 不落盘：进程重启后任务丢失，前端看到 idle 重跑即可（模型结果本身没有持久价值）。
 _ai_jobs: dict[str, dict] = {}
 _ai_jobs_lock = threading.Lock()
+
+
+def _now_iso() -> str:
+    """UTC ISO 时间串。和 storage 里其他时间戳保持同一格式。"""
+    from datetime import datetime, timezone
+
+    return datetime.now(timezone.utc).isoformat()
 
 
 def _ai_job_key(project_id: str, recording_id: str, kind: str) -> str:
@@ -371,10 +379,23 @@ def models_state() -> dict:
         jobs = sorted(
             _model_jobs.values(), key=lambda j: j.get("started_at", ""), reverse=True
         )[:20]
+    desc = model_state.describe("speaker", "campplus")
+    speaker_items = [{
+        "id": "campplus",
+        "kind": "speaker",
+        "label": "说话人声纹（CAM++）",
+        "note": "识别访谈里有几个说话人、每句是谁说的。192 维声纹，同性别也能分开。",
+        "size": "27 MB",
+        "min_ram": "4GB",
+        "available": True,
+        **desc,
+        "downloaded": desc["state"] == model_state.ModelState.READY.value,
+    }]
     return {
         "asr": asr,
         "llm": llm_items,
         "embed": embed_items,
+        "speaker": speaker_items,
         "jobs": jobs,
         "runtime": {"llm": llm_ready},
         # 当前网络环境与生效的源顺序：国内/国外走不同链路，界面可据此说明
@@ -495,7 +516,11 @@ def _run_model_job(job: dict) -> None:
     )
     try:
         key = job["key"]
-        if job["kind"] == "embed":
+        if job["kind"] == "speaker":
+            diarize.ensure_model(
+                on_status=status, on_progress=progress, should_stop=stop
+            )
+        elif job["kind"] == "embed":
             kb_embed.ensure_model(
                 key, on_status=status, on_progress=progress, should_stop=stop
             )
@@ -549,14 +574,19 @@ def _run_model_job(job: dict) -> None:
 def start_model_job(kind: str, key: str, force: bool = False) -> dict:
     if kind == "embed":
         key = kb_embed._canonical(key)
-    catalog = (
-        ASR_MODELS if kind == "asr"
-        else llm.LLM_MODELS if kind == "llm"
-        else kb_embed.EMBED_MODELS if kind == "embed"
-        else None
-    )
+    if kind == "speaker":
+        # 声纹模型只有一个，用固定 key
+        catalog = {"campplus": {"label": "说话人声纹模型（CAM++）"}}
+        key = "campplus"
+    else:
+        catalog = (
+            ASR_MODELS if kind == "asr"
+            else llm.LLM_MODELS if kind == "llm"
+            else kb_embed.EMBED_MODELS if kind == "embed"
+            else None
+        )
     if catalog is None:
-        raise ValueError("kind 只能是 asr / llm / embed")
+        raise ValueError("kind 只能是 asr / llm / embed / speaker")
     if key not in catalog:
         raise ValueError(f"未知模型：{key}")
 
@@ -1993,6 +2023,141 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return data
 
+    # ------------------------------------------------------------------
+    # 码本 Markdown 导入
+    # ------------------------------------------------------------------
+
+    def _codebook_import_preview(self, project_id: str):
+        """解析 Markdown，返回将要发生的变化；不写盘。
+
+        为什么要 preview 和 apply 两个接口：导入码本是破坏性操作，
+        尤其是 replace 模式会清空用户手建的码。看不见结果就点确定是设计事故。
+        """
+        if storage.get_project(project_id) is None:
+            self._send_json({"error": "project not found"}, status=404)
+            return
+        data = self._read_json_body()
+        if data is None:
+            return
+
+        md_text = str(data.get("markdown") or "")
+        err = codebook_md.validate(md_text)
+        if err:
+            self._send_json({"error": err}, status=400)
+            return
+
+        mode = str(data.get("mode") or "merge")
+        if mode not in ("merge", "replace"):
+            self._send_json({"error": f"未知的导入模式：{mode}"}, status=400)
+            return
+
+        nodes = codebook_md.parse(md_text)
+        store = storage.load_coding_store(project_id) or {}
+        codebook = store.get("codebook") or {}
+        codebook_id = str(codebook.get("id") or "codebook-default")
+        existing = list(store.get("codes") or [])
+
+        result = codebook_md.to_codes(nodes, codebook_id, existing, mode)
+
+        # 给前端一棵可直接渲染的树，免得前端再写一遍解析。
+        def tree(ns):
+            return [
+                {
+                    "name": n.name,
+                    "definition": n.definition,
+                    "children": tree(n.children),
+                }
+                for n in ns
+            ]
+
+        self._send_json({
+            "tree": tree(nodes),
+            "total": codebook_md.count_nodes(nodes),
+            "added": result["added"],
+            "added_count": len(result["added"]),
+            "skipped": result["skipped"],
+            "skipped_count": len(result["skipped"]),
+            "conflicts": result["conflicts"],
+            "conflict_count": len(result["conflicts"]),
+            "existing_count": len(existing),
+            "mode": mode,
+        })
+
+    def _codebook_import_apply(self, project_id: str):
+        """按 preview 的同一份 Markdown 落盘。
+
+        重新解析一遍而不是接收前端传来的树：前端可能改过，而落盘必须
+        以原始 Markdown 为唯一真相，避免「预览看到的」和「实际写进去的」不一致。
+        """
+        if storage.get_project(project_id) is None:
+            self._send_json({"error": "project not found"}, status=404)
+            return
+        data = self._read_json_body()
+        if data is None:
+            return
+
+        md_text = str(data.get("markdown") or "")
+        err = codebook_md.validate(md_text)
+        if err:
+            self._send_json({"error": err}, status=400)
+            return
+
+        mode = str(data.get("mode") or "merge")
+        if mode not in ("merge", "replace"):
+            self._send_json({"error": f"未知的导入模式：{mode}"}, status=400)
+            return
+
+        # replace 是破坏性的，必须二次确认
+        if mode == "replace" and not data.get("confirm_replace"):
+            self._send_json({
+                "error": "替换模式会清空现有码本，需要 confirm_replace=true 才执行",
+                "need_confirm": True,
+            }, status=409)
+            return
+
+        nodes = codebook_md.parse(md_text)
+        store = storage.load_coding_store(project_id)
+        if store is None:
+            # 项目还没有编码库：建一个空的再导入
+            store = {
+                "schema": 1,
+                "project_id": project_id,
+                "codebook": {
+                    "id": "codebook-default",
+                    "name": "码本",
+                    "updated_at": _now_iso(),
+                },
+                "documents": [],
+                "cases": [],
+                "codes": [],
+                "codings": [],
+                "resolutions": [],
+            }
+        codebook = store.get("codebook") or {}
+        codebook_id = str(codebook.get("id") or "codebook-default")
+        existing = list(store.get("codes") or [])
+
+        result = codebook_md.to_codes(nodes, codebook_id, existing, mode)
+        store["codes"] = result["codes"]
+        # 编码片段可能引用了被删掉的码：replace 模式下要清掉悬空引用。
+        if mode == "replace":
+            keep = {str(c.get("id")) for c in result["codes"]}
+            store["codings"] = [
+                e for e in (store.get("codings") or [])
+                if str(e.get("code_id")) in keep
+            ]
+        store["saved_at"] = _now_iso()
+        storage.save_coding_store(project_id, store)
+
+        self._send_json({
+            "store": store,
+            "added_count": len(result["added"]),
+            "skipped_count": len(result["skipped"]),
+            "conflict_count": len(result["conflicts"]),
+            "total_codes": len(result["codes"]),
+            "mode": mode,
+        })
+
     def _rename_recording(self, project_id: str, recording_id: str):
         """只改任务名（录音显示名），不动音频、转写与版本。"""
         recording = storage.get_recording(project_id, recording_id)
@@ -2307,9 +2472,28 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"error": "音频文件已丢失，无法识别发言人"}, status=409)
             return
 
+        # 人数默认由声纹自动判定（用户不需要预先指定）；
+        # 传了 num_speakers 才按指定值硬分——那是用户明确要求，要尊重。
+        data = self._read_json_body() or {}
+        raw_n = data.get("num_speakers")
+        num_speakers = None
+        if raw_n is not None:
+            try:
+                num_speakers = int(raw_n)
+            except (TypeError, ValueError):
+                self._send_json({"error": "num_speakers 必须是整数"}, status=400)
+                return
+            if not 1 <= num_speakers <= diarize.MAX_SPEAKERS:
+                self._send_json(
+                    {"error": f"说话人数只能是 1–{diarize.MAX_SPEAKERS}"}, status=400
+                )
+                return
+
         before = [_sentence_snapshot(s) for s in sentences]
-        if not diarize.assign_speakers(audio_path, sentences):
-            self._send_json({"error": "未能识别出多个说话人（可能是单人录音或音频太短）"}, status=409)
+        if not diarize.assign_speakers(audio_path, sentences, num_speakers=num_speakers):
+            self._send_json({
+                "error": "声纹模型还没下载，无法识别说话人。到设置里下载「说话人声纹（CAM++）」。"
+            }, status=409)
             return
 
         roster: list[str] = []
@@ -3862,6 +4046,19 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"error": "store 必须是本机编码库对象"}, status=400)
                 return
             self._send_json({"store": storage.save_coding_store(m[0], store)})
+            return
+
+        # ---- 码本 Markdown 导入 ----
+        # 两个接口分开：preview 不写盘，apply 才写。
+        # 导入码本是破坏性操作（replace 会清空手建的码），必须先看见结果再落盘。
+        m = _match(path, r"^/api/projects/([^/]+)/codebook/import/preview$")
+        if m:
+            self._codebook_import_preview(m[0])
+            return
+
+        m = _match(path, r"^/api/projects/([^/]+)/codebook/import/apply$")
+        if m:
+            self._codebook_import_apply(m[0])
             return
 
         m = _match(path, r"^/api/projects/([^/]+)/redaction$")

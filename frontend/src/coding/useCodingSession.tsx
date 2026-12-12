@@ -131,6 +131,14 @@ export function useCodingSession(
     saveCodingStore(store)
   }, [store])
 
+  /**
+   * 整体替换 store。用于码本导入——导入是后端算好完整 store 再返回的，
+   * 前端不该自己再拼一遍（那样两边逻辑容易漂移）。
+   */
+  const replaceStore = useCallback((next: CodingStore) => {
+    setStore(next)
+  }, [])
+
   // 切录音时重置瞬时选中态；store 本身按项目持久化，不动。
   useEffect(() => {
     setSelection(null)
@@ -486,6 +494,7 @@ export function useCodingSession(
   return {
     // 数据
     store,
+    replaceStore,
     docId,
     docCodings,
     activeCodes,

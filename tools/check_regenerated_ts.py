@@ -55,7 +55,7 @@ def main():
     # On a fresh run the comparison baseline (HEAD) may already contain the
     # previous icon commit. Accept that as the new normal.
     added = set(new_map) - set(old_map)
-    assert added <= {"app-icon.b64", "unpack-runtime.ps1", "backend/fetch.py", "backend/preflight.py", "backend/sentence_merge.py", "backend/model_state.py", "backend/netenv.py", "backend/zh_table.py"}, f"unexpected added files: {added}"
+    assert added <= {"app-icon.b64", "unpack-runtime.ps1", "backend/fetch.py", "backend/preflight.py", "backend/sentence_merge.py", "backend/model_state.py", "backend/netenv.py", "backend/zh_table.py", "backend/codebook_md.py"}, f"unexpected added files: {added}"
     assert set(old_map) - set(new_map) == set(), "unexpected removed files"
     allowed_changed = {
         "README.md", "backend/models.py", "backend/main.py", "run-windows.bat", "run.sh",
@@ -63,6 +63,7 @@ def main():
         "backend/kb_embed.py", "backend/preload.py", "backend/mineru.py",
         "backend/fetch.py", "backend/model_state.py", "backend/storage.py",
         "backend/sentence_merge.py", "backend/zh_table.py",
+        "backend/diarize.py",
     }
     assert set(changed) <= allowed_changed, f"unexpected changes: {set(changed) - allowed_changed}"
     print("PASS: regeneration differs only in the intended files")

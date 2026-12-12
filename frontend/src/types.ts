@@ -395,6 +395,8 @@ export type ModelsPayload = {
   asr: ModelStatus[]
   llm: ModelStatus[]
   embed?: ModelStatus[]
+  /** 说话人声纹模型（CAM++）：识别访谈里有几个人、每句是谁说的。 */
+  speaker?: ModelStatus[]
   jobs: ModelJob[]
   runtime: { llm: boolean }
 }

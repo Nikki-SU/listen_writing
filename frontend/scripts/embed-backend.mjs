@@ -34,7 +34,7 @@ const files = []
 // 二者被 main/llm/kb_embed/transcriber 依赖，漏嵌会在用户机器 ImportError。
 // zh_table.py = 繁→简转换表（纯数据模块，约 100KB 源码），转写后处理 _apply_zh_style 要用；
 // 漏嵌会让用户在繁简开关上直接 ImportError。
-for (const f of ['main.py', 'models.py', 'storage.py', 'transcriber.py', 'audio.py', 'diarize.py', 'llm.py', 'collab.py', 'peers.py', 'leaf.py', 'preload.py', 'fetch.py', 'preflight.py', 'kb.py', 'kb_docs.py', 'kb_search.py', 'kb_chat.py', 'kb_embed.py', 'mineru.py', 'transcript_parse.py', 'sentence_merge.py', 'model_state.py', 'netenv.py', 'zh_table.py']) {
+for (const f of ['main.py', 'models.py', 'storage.py', 'transcriber.py', 'audio.py', 'diarize.py', 'llm.py', 'collab.py', 'peers.py', 'leaf.py', 'preload.py', 'fetch.py', 'preflight.py', 'kb.py', 'kb_docs.py', 'kb_search.py', 'kb_chat.py', 'kb_embed.py', 'mineru.py', 'transcript_parse.py', 'sentence_merge.py', 'model_state.py', 'netenv.py', 'zh_table.py', 'codebook_md.py']) {
   files.push({ path: `backend/${f}`, content: normalize(f, readFileSync(join(repoDir, 'backend', f), 'utf8')) })
 }
 // requirements.txt 写到用户文件夹根目录，启动器在根目录执行 pip install -r requirements.txt

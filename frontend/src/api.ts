@@ -523,14 +523,67 @@ export async function deleteProject(projectId: string): Promise<void> {
 }
 
 /** 对已有录音重新识别发言人（只跑聚类，不重新转写）。 */
+/**
+ * 识别说话人。
+ *
+ * 人数默认由声纹自动判定（整段音频均匀取样，代表性强于只看句子）；
+ * 传 numSpeakers 才按指定值硬分——那是用户明确要求，要尊重。
+ */
+/**
+ * 码本导入·预览：解析 Markdown 并返回将要发生的变化，**不写盘**。
+ *
+ * 导入码本是破坏性操作（replace 会清空手建的码），必须先看见结果再落盘。
+ */
+export async function codebookPreview(
+  projectId: string,
+  markdown: string,
+  mode: 'merge' | 'replace',
+): Promise<unknown> {
+  return json(
+    await fetch(`${BACKEND}/api/projects/${projectId}/codebook/import/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ markdown, mode }),
+    }),
+  )
+}
+
+/** 码本导入·落盘。replace 必须显式传 confirmReplace=true。 */
+export async function codebookApply(
+  projectId: string,
+  markdown: string,
+  mode: 'merge' | 'replace',
+  confirmReplace = false,
+): Promise<unknown> {
+  return json(
+    await fetch(`${BACKEND}/api/projects/${projectId}/codebook/import/apply`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ markdown, mode, confirm_replace: confirmReplace }),
+    }),
+  )
+}
+
 export async function detectSpeakers(
   projectId: string,
   recordingId: string,
-): Promise<{ sentences: Sentence[]; speakers: string[]; current: string; detected: number }> {
+  numSpeakers?: number,
+): Promise<{
+  sentences: Sentence[]
+  speakers: string[]
+  current: string
+  detected: number
+  /** 声纹模型不可用时为 true，界面据此引导去下载。 */
+  needModel?: boolean
+}> {
   return json(
     await fetch(
       `${BACKEND}/api/projects/${projectId}/recordings/${recordingId}/speakers/detect`,
-      { method: 'POST' },
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(numSpeakers ? { num_speakers: numSpeakers } : {}),
+      },
     ),
   )
 }
@@ -1261,7 +1314,7 @@ export async function fetchModels(): Promise<ModelsPayload> {
 }
 
 export async function downloadModel(
-  kind: 'asr' | 'llm' | 'embed',
+  kind: 'asr' | 'llm' | 'embed' | 'speaker',
   key: string,
   force = false,
 ): Promise<ModelJob> {

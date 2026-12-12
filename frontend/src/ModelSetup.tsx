@@ -1,29 +1,47 @@
 import { useEffect, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { jobFor, useModels } from './useModels'
+import type { ModelKind } from './useModels'
 import type { ModelsPayload } from './types'
 
 // 首启引导：本机还没有转写 / AI 模型时，打开就自动开始下载，
 // 而不是等用户第一次点“转写”才发现没模型、对着 0% 干等。
 // 关掉这个窗口不会中断下载：任务跑在本地后端线程里，下次打开设置页能看到进度。
-const RECOMMENDED: { kind: 'asr' | 'llm'; key: string }[] = [
+const RECOMMENDED: { kind: ModelKind; key: string }[] = [
   { kind: 'asr', key: 'whisper-small' },
   { kind: 'asr', key: 'sensevoice-small' },
   { kind: 'asr', key: 'qwen3-asr-0.6b' },
+  // 声纹模型只有 27MB，但决定了「访谈里谁在说话」——访谈至少两个发言人，
+  // 这不是可选增强，缺了就只能全靠手工点。
+  { kind: 'speaker', key: 'campplus' },
   { kind: 'llm', key: 'qwen3-4b' },
 ]
 
+/** 按类别取模型列表。speaker 是声纹模型，单独一段。 */
+function listOf(models: ModelsPayload, kind: ModelKind) {
+  if (kind === 'asr') return models.asr
+  if (kind === 'llm') return models.llm
+  if (kind === 'embed') return models.embed ?? []
+  return models.speaker ?? []
+}
+
 /** 只有 state === 'ready' 才算真的下好了；partial/corrupt 都要重新下载。 */
-function downloaded(models: ModelsPayload, kind: 'asr' | 'llm', key: string): boolean {
-  const list = kind === 'asr' ? models.asr : models.llm
-  const item = list.find((m) => m.id === key)
+function downloaded(models: ModelsPayload, kind: ModelKind, key: string): boolean {
+  const item = listOf(models, kind).find((m) => m.id === key)
   if (!item) return false
   return (item.state ?? (item.downloaded ? 'ready' : 'absent')) === 'ready'
 }
 
-function labelOf(models: ModelsPayload, kind: 'asr' | 'llm', key: string): string {
-  const list = kind === 'asr' ? models.asr : models.llm
-  return list.find((m) => m.id === key)?.label || key
+function labelOf(models: ModelsPayload, kind: ModelKind, key: string): string {
+  return listOf(models, kind).find((m) => m.id === key)?.label || key
+}
+
+/** 类别中文名，用于卡片右上角的标签。 */
+function kindLabel(kind: ModelKind): string {
+  if (kind === 'asr') return '转写'
+  if (kind === 'llm') return 'AI'
+  if (kind === 'speaker') return '声纹'
+  return '检索'
 }
 
 export default function ModelSetup({ onClose }: { onClose: () => void }) {
@@ -80,7 +98,7 @@ export default function ModelSetup({ onClose }: { onClose: () => void }) {
           {RECOMMENDED.map((item) => {
             const ready = downloaded(models, item.kind, item.key)
             const job = jobFor(models, item.kind, item.key)
-            const list = item.kind === 'asr' ? models.asr : models.llm
+            const list = listOf(models, item.kind)
             const status = list.find((m) => m.id === item.key)
             const state = status?.state ?? 'absent'
             const lastError = status?.last_error || job?.error || ''
@@ -98,7 +116,7 @@ export default function ModelSetup({ onClose }: { onClose: () => void }) {
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <span style={{ fontSize: 13, fontWeight: 600 }}>{labelOf(models, item.kind, item.key)}</span>
                   <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                    {item.kind === 'asr' ? '转写' : 'AI'}
+                    {kindLabel(item.kind)}
                   </span>
                   <span
                     style={{

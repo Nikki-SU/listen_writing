@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { CodeChip, SideTitle, densityColor } from './common'
 import { useOptionalCoding } from './CodingContext'
 import { subtreeIds } from './store'
+import CodebookImport from './CodebookImport'
 
 /**
  * 编码右栏。录音区由共用的 TranscriptPanel 渲染（见 App.tsx），本组件只负责右侧的
@@ -17,6 +18,8 @@ export default function CodingPanel() {
   // 码本多选：一次勾选多个码批量删（测试阶段清理一批试码用），区别于双击正文的单处删除。
   const [multiSelect, setMultiSelect] = useState(false)
   const [selectedCodes, setSelectedCodes] = useState<Set<string>>(new Set())
+  // 码本 Markdown 导入对话框
+  const [importOpen, setImportOpen] = useState(false)
 
   if (!coding) return null
 
@@ -50,6 +53,7 @@ export default function CodingPanel() {
     moveCodeTo,
     submitCodeInput,
     createTopCode,
+    replaceStore,
     jumpToCode,
     setCaseName,
     patchCaseAttribute,
@@ -385,6 +389,14 @@ export default function CodingPanel() {
         <div className="coding-bulk-bar">
           <button
             type="button"
+            className="coding-ghost-btn"
+            onClick={() => setImportOpen(true)}
+            title="从分级 Markdown 导入码本"
+          >
+            导入码本
+          </button>
+          <button
+            type="button"
             className={`coding-ghost-btn${multiSelect ? ' on' : ''}`}
             onClick={() => {
               setMultiSelect((v) => !v)
@@ -523,6 +535,16 @@ export default function CodingPanel() {
 
   return (
     <aside className="workspace-card coding-inspector" style={{ gridColumn: 'span 1' }}>
+      {importOpen && (
+        <CodebookImport
+          projectId={store.project_id}
+          onClose={() => setImportOpen(false)}
+          onImported={(next) => {
+            // 后端已经把完整 store 算好了，直接替换，不前端重拼
+            replaceStore(next as typeof store)
+          }}
+        />
+      )}
       <div className="coding-right-tabs">
         <button type="button" className={rightTab === 'reading' ? 'active' : ''} onClick={() => setRightTab('reading')}>
           阅读编码

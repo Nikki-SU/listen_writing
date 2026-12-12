@@ -2,6 +2,9 @@ import { useCallback, useEffect, useState } from 'react'
 import * as api from './api'
 import type { ModelJob, ModelsPayload } from './types'
 
+/** 模型类别。speaker 是说话人声纹模型（CAM++）。 */
+export type ModelKind = 'asr' | 'llm' | 'embed' | 'speaker'
+
 /**
  * 模型清单 + 下载任务轮询。
  * 设置页与首启引导共用：只要还有 running 的任务就每 1.5 秒刷新一次进度，
@@ -35,7 +38,7 @@ export function useModels(pollMs = 1500) {
   }, [running, pollMs, refresh])
 
   const download = useCallback(
-    async (kind: 'asr' | 'llm' | 'embed', key: string, force = false) => {
+    async (kind: ModelKind, key: string, force = false) => {
       setError('')
       try {
         await api.downloadModel(kind, key, force)
@@ -66,7 +69,7 @@ export function useModels(pollMs = 1500) {
 /** 找到某个模型最近的一次下载任务（后端按开始时间倒序返回）。 */
 export function jobFor(
   models: ModelsPayload | null,
-  kind: 'asr' | 'llm' | 'embed',
+  kind: ModelKind,
   key: string,
 ): ModelJob | undefined {
   return (models?.jobs ?? []).find((j) => j.kind === kind && j.key === key)

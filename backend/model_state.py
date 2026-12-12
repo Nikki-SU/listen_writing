@@ -452,6 +452,25 @@ def asr_state(key: str) -> ModelState:
     return checker() if checker else ModelState.ABSENT
 
 
+def speaker_state() -> ModelState:
+    """说话人声纹模型（CAM++）的状态。
+
+    只有一个文件，但要校验大小：下载中断会留下一个几 MB 的残包，
+    只判 is_file() 会显示「已下载」却加载失败——这正是 model_state 要
+    根治的老问题。
+    """
+    import diarize
+
+    return _check_dir(
+        diarize.model_dir(),
+        [FileSpec(
+            diarize.CAMPP_PLUS_FILE,
+            diarize.CAMPP_PLUS_SIZE,
+            diarize.CAMPP_PLUS_SHA256,
+        )],
+    )
+
+
 def state_of(kind: str, key: str) -> ModelState:
     if kind == "asr":
         return asr_state(key)
@@ -459,6 +478,8 @@ def state_of(kind: str, key: str) -> ModelState:
         return llm_state(key)
     if kind == "embed":
         return embed_state(key)
+    if kind == "speaker":
+        return speaker_state()
     return ModelState.ABSENT
 
 
@@ -524,6 +545,10 @@ def _targets(kind: str, key: str) -> list[Path]:
         import kb_embed
 
         targets.append(kb_embed.model_dir(kb_embed._canonical(key)))
+    elif kind == "speaker":
+        import diarize
+
+        targets.append(diarize.model_dir())
     return targets
 
 
