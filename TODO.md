@@ -5,6 +5,7 @@
 
 ## 已填的坑
 
+- [x] **Embedding 向量库健康检测必红、且无法重新下载**（2026-12-27，用户指出）：根因是 llama.cpp 的 LLM 与 Embedding 两个 Llama 实例在同一进程并发装载/推理，触发原生 `exception: access violation reading 0x0000000000000000`；主页 `active` 检测恰好同时跑 `llm:qwen3-4b` 与 `embed:bge-m3`，所以每次必红。修复：`llm._infer_lock` 改为可重入锁，LLM 与 `kb_embed._engine` / `embed_texts` / 健康检测共用同一把锁，保证同进程任一时刻只有一个 llama.cpp 引擎装载或推理；设置页向量模型「已下载」态补「重新下载」按钮（走 `force=true` 清理后重下）。并发压测 + 三轮检测全绿。
 - [x] **组件挂了用户看不见**（2026-12-27，用户指出）：模型/环境出问题没有任何可见提示。新增 `backend/healthcheck.py` 与 `GET/POST /api/diagnostics`：主页未打开设置时只检测当前在用的后端/ASR/LLM/已装 MinerU/向量库/声纹；顶栏「访谈工作台」旁多个检测点，检测中蓝色一亮一暗、完成后绿/红，点开逐项看原因；设置页每个分区（ASR / LLM / MinerU / Embedding / 声纹 / 后端）各有「检查这一部分」按钮，另有「一键检查全部组件」。后端真实装载试跑（ASR 静音试转、LLM 1 token、Embedding 向量化、声纹提取、MinerU 隔离环境 import），前端轮询刷新。
 - [x] **「合并句子」与「AI 整理断句」并列造成心智跳跃**（2026-12-27，用户判定前端不应出现额外合并按钮）：个人录音工具栏移除「合并句子」入口及勾选手动合并交互，断句合并统一走「AI 整理断句」；后端 R-21 手动合并接口保留（协作材料与手机页仍使用）。
 

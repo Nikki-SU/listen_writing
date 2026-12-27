@@ -591,7 +591,15 @@ export default function SettingsPanel({
                           >
                             {failed ? '重试' : stopped ? '继续下载' : '下载（约 420MB）'}
                           </button>
-                        ) : null}
+                        ) : (
+                          <button
+                            onClick={() => { setComponentError(''); void download('embed', m.key, true) }}
+                            title="删掉现有文件重新下载（模型损坏或运行报错时用）"
+                            style={{ fontSize: 11, padding: '2px 8px' }}
+                          >
+                            重新下载
+                          </button>
+                        )}
                       </div>
                       {running && (
                         <>

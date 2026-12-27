@@ -98,7 +98,7 @@ def _max_loaded() -> int:
 
 def _engine(key: str):
     key = _canonical(key)
-    with _engine_lock:
+    with llm._infer_lock, _engine_lock:
         if key in _engines:
             _engines.move_to_end(key)
             return _engines[key]
@@ -128,20 +128,21 @@ def embed_texts(texts: list[str], key: str) -> list[list[float]]:
     """把文本批量转成向量。llama.cpp 的 create_embedding 逐条返回。"""
     if not texts:
         return []
-    eng = _engine(key)
-    out: list[list[float]] = []
-    for t in texts:
-        vec = eng.create_embedding(t)  # type: ignore[attr-defined]
-        # llama.cpp 返回结构可能是 dict（含 data[0].embedding）或直接 list
-        if isinstance(vec, dict):
-            data = vec.get("data") or []
-            emb = data[0].get("embedding") if data else []
-        elif isinstance(vec, list) and vec and isinstance(vec[0], dict):
-            emb = vec[0].get("embedding") or []
-        else:
-            emb = vec  # type: ignore[assignment]
-        out.append([float(x) for x in emb])
-    return out
+    with llm._infer_lock:
+        eng = _engine(key)
+        out: list[list[float]] = []
+        for t in texts:
+            vec = eng.create_embedding(t)  # type: ignore[attr-defined]
+            # llama.cpp 返回结构可能是 dict（含 data[0].embedding）或直接 list
+            if isinstance(vec, dict):
+                data = vec.get("data") or []
+                emb = data[0].get("embedding") if data else []
+            elif isinstance(vec, list) and vec and isinstance(vec[0], dict):
+                emb = vec[0].get("embedding") or []
+            else:
+                emb = vec  # type: ignore[assignment]
+            out.append([float(x) for x in emb])
+        return out
 
 
 def status() -> dict:

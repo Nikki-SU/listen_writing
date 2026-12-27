@@ -67,8 +67,9 @@ RUNTIME_MISSING_MSG = (
 _engine_lock = threading.Lock()
 _engines: dict[str, object] = {}
 
-# llama.cpp 的 Llama 实例不保证并发安全：同一时刻只跑一个纠错任务，其余排队。
-_infer_lock = threading.Lock()
+# llama.cpp 的 Llama 实例不保证并发安全：LLM 与 Embedding 共用同一把可重入锁，
+# 同一进程内任何时刻只允许一个 llama.cpp 引擎装载/推理，否则会触发原生 access violation。
+_infer_lock = threading.RLock()
 
 # 一次提示词塞多少句：太多会超出上下文、也更容易让模型漏句；16 句实测较稳。
 POLISH_BATCH = 16

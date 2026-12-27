@@ -202,8 +202,9 @@ def _check_llm(key: str) -> tuple[bool, str]:
     bad = _check_ready("llm", key)
     if bad:
         return False, bad
-    eng = llm._engine(key)
+    # 装载 + 推理都在同一把 llama.cpp 锁内，避免与 Embedding 检查并发崩溃。
     with llm._infer_lock:
+        eng = llm._engine(key)
         eng.create_chat_completion(
             messages=[{"role": "user", "content": "回复 OK"}],
             max_tokens=1,
@@ -218,7 +219,8 @@ def _check_embed(key: str) -> tuple[bool, str]:
     bad = _check_ready("embed", key)
     if bad:
         return False, bad
-    vec = kb_embed.embed_texts(["连通性检测"], key)
+    with llm._infer_lock:
+        vec = kb_embed.embed_texts(["连通性检测"], key)
     if not vec or not vec[0]:
         return False, "向量模型没有返回向量"
     return True, f"向量化通过（{len(vec[0])} 维）"
