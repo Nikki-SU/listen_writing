@@ -143,10 +143,13 @@
 | `_hf_official_reachable` | `transcriber.py` | 无 → bool | HEAD `huggingface.co/api/models/Systran/faster-whisper-tiny`，3s 超时 | 模块导入时决定是否设 `HF_ENDPOINT=hf-mirror.com` |
 | `preload.main` | `preload.py` | 无 → int（0 就绪 / 1 失败不阻塞） | 按 `settings.asr_model` 构建；启动器在**用户文件夹根目录**执行 `python backend/preload.py` | `bootstrap/start-*.sh`、`start-windows.bat` |
 | `llm.LLM_MODELS` / `llm.options` | `llm.py` | AI 选项表 + `available`（运行时是否安装） | 唯一权威；GGUF 仓库为 bartowski Q4_K_M | S-1 `options.llm`、`_update_settings` 校验 |
-| `llm.ensure_model` | `llm.py` | key → GGUF 路径（必要时下载） | `data/models/llm/<key>/`；复用 transcriber 的 HF 端点决策 | `llm._engine`、AI 纠错接口 |
+| `llm.ensure_model` | `llm.py` | key → GGUF 路径（必要时下载） | `data/models/llm/<key>/`；复用 transcriber 的 HF 端点决策 | `llm._engine`、`llm_pool` worker、AI 纠错接口 |
+| `llm.complete` / `llm.stream` | `llm.py` | (model_key, messages, should_stop, on_status, **kwargs) → 完整文本 / 增量迭代 | 委托 `llm_pool.complete` 到子进程 worker 执行；不占用主进程 `_infer_lock` | `llm.polish` / `resegment` / `redact` / `review_segmentation`、`kb_chat.ask` / `stream_answer`、`healthcheck._check_llm` |
+| `llm_pool.complete` / `shutdown_pool` / `pool_size` | `llm_pool.py` | 子进程推理池：派发推理 / 关闭全部 worker / 池大小（RAM<24G→2，<48G→3，否则 4，可用 `LISTEN_WRITING_LLM_WORKERS` 覆盖） | spawn worker 单模型单任务；CPU 线程 `cpus//pool_size`；取消终止 worker 并原地补新进程；`main.py /api/restart` 退出前必须调 `shutdown_pool()` | `llm.complete` / `stream`、`main.py` `/api/restart` 与主循环 `finally` |
+| `healthcheck` | `healthcheck.py` | `GET/POST /api/diagnostics` 健康检测（真实装载试跑） | `_check_llm` 走 `llm.complete`（进程池并行）；`_check_embed` 主进程 `kb_embed.embed_texts` 持 `llm._infer_lock` | `main.py` H-2 / H-3；前端顶栏检测点与设置页健康检测 |
 | `llm.runtime_available` | `llm.py` | 无 → bool | `importlib.util.find_spec("llama_cpp")` | `llm.options`、`llm.polish`、R-14 前置校验 |
 | `llm.polish` | `llm.py` | (sentences, model_key, on_status) → `[{sentence_id,index,before,after}]` | 分批 16 句；提示词带 `id + 制表符 + 原文`；只返回需改动的句子；`split_think` 清思考段；运行时缺失抛 `RuntimeError(RUNTIME_MISSING_MSG)` | `main._polish_recording`（R-14）；前端建议列表 |
-| `llm._engine` / `llm._parse_changes` | `llm.py` | 按档位缓存 `llama_cpp.Llama`；容忍代码块/包裹的 JSON 解析 | 引擎缓存在进程内复用；解析失败抛可读错误 | `llm.polish` |
+| `llm._engine`（遗留备用） / `llm._parse_changes` | `llm.py` | 主进程按档位缓存 `llama_cpp.Llama`（业务生成已不走它）；容忍代码块/包裹的 JSON 解析 | 业务生成改走 `llm.complete` 子进程池；`_parse_changes` 解析失败抛可读错误 | `_parse_changes` 用于 `llm.redact` / `llm.resegment` |
 | `_polish_recording` | `main.py` | AI 纠错编排 | 校验录音/转写完成/模型名；运行时缺失 503；返回 `{suggestions, model}`，**不改正文** | R-14；前端 `runPolish` |
 | `collab.DEFAULT_ROLES` / `VALID_CAPS` / `PLAYBACK_MODES` | `collab.py` | 五角色权限模板、合法能力、三种播放模式 | `RoleCaps` 与 API_CONTRACT G-10 同步；`owner` 必须保留 `roles/manage` | `collab._require`、`update_roles`、`get_group` |
 | `collab._require` / `_caps` / `_is_reviewer` | `collab.py` | 设备 → 成员/临时授权 → 能力校验 | 调用者身份来自 `main._collab_device`；传 `material_id` 时还会消耗单次授权；无权限抛 `CollabError(403)` | 所有 G 接口、G-13 材料读取 |

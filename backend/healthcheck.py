@@ -202,14 +202,13 @@ def _check_llm(key: str) -> tuple[bool, str]:
     bad = _check_ready("llm", key)
     if bad:
         return False, bad
-    # 装载 + 推理都在同一把 llama.cpp 锁内，避免与 Embedding 检查并发崩溃。
-    with llm._infer_lock:
-        eng = llm._engine(key)
-        eng.create_chat_completion(
-            messages=[{"role": "user", "content": "回复 OK"}],
-            max_tokens=1,
-            temperature=0,
-        )
+    # LLM 检测走进程池（独立 worker 进程），与 Embedding 及其他 LLM 检测可并行。
+    llm.complete(
+        key,
+        [{"role": "user", "content": "回复 OK"}],
+        max_tokens=1,
+        temperature=0,
+    )
     return True, "模型已装载，推理测试通过"
 
 

@@ -9,6 +9,7 @@
 - **数据格式**：请求 / 响应体一律 `application/json; charset=utf-8`，字段用 `snake_case`。
 - **CORS**：后端返回 `Access-Control-Allow-Origin: *`、`Access-Control-Allow-Private-Network: true`（后者是 https 的 Pages 页面请求 http://127.0.0.1 时 Chrome 私有网络访问预检的要求；`OPTIONS` 预检返回 204 + 同样的头）。
 - **错误约定**：非 JSON 或未知路径一律 `404`，返回 `{"error": "<可读原因>"}`；字段名字典化，不静默给空值 / 0（对应《工程纪律》「先约束，再容错」）。
+- **并发模型**：多个录音可并发转写（每条录音独立后台线程，同录音重复启动被挡）；LLM 推理统一走 `llm_pool.py` 常驻子进程 worker 池并发执行（池大小按内存 2–4，`LISTEN_WRITING_LLM_WORKERS` 可覆盖），超过池大小的任务在池内排队；LLM 之间、LLM 与 ASR 转写、LLM 与主进程 Embedding 均可并行。`POST /api/restart` 退出前会先关闭全部推理 worker。
 
 ## 接口清单
 

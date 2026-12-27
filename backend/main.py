@@ -28,6 +28,7 @@ import codebook_md
 import diarize
 import leaf
 import llm
+import llm_pool
 import peers
 import storage
 import zh_table
@@ -4145,9 +4146,14 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/restart":
             # 页面把新代码写回用户文件夹后调用；启动器约定退出码 86 = 重新读取文件并重启。
-            # 先回包再退出，避免前端拿不到响应。若不是通过启动器运行，进程直接结束。
+            # 先回包再退出，避免前端拿不到响应。os._exit 不走 atexit，必须先手动收掉推理子进程。
             self._send_json({"status": "restarting"})
-            threading.Timer(0.3, lambda: os._exit(86)).start()
+            def _do_restart():
+                try:
+                    llm_pool.shutdown_pool()
+                finally:
+                    os._exit(86)
+            threading.Timer(0.3, _do_restart).start()
             return
 
         m = _match(path, r"^/api/projects/([^/]+)/coding$")
@@ -4910,4 +4916,9 @@ if __name__ == "__main__":
     preflight.start()
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     print(f"listen_writing backend listening on http://{HOST}:{PORT}")
-    server.serve_forever()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        llm_pool.shutdown_pool()

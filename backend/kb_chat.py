@@ -5,7 +5,7 @@
 - 引文回查：检查回答引号里的文字是否真出现在检索块里，对不上就标红/剔除。
 - 「仅依据材料与知识库」开关：打开后找不到依据就拒答。
 - 会话与回答只落本人本机（data/projects/<pid>/chats/），不写 group.json、不新增群组 AI 接口。
-- 复用 llm._engine + _complete（自带流式、取消、思考段剥离），主进程不 import torch。
+- 复用 llm.complete / llm.stream（子进程池推理，自带流式、取消、思考段剥离），主进程不装载 LLM。
 """
 
 import re
@@ -179,8 +179,7 @@ def ask(
     import llm
 
     messages, refs, context = build_messages(question, history, material_snippets, kb_hits, only_evidence)
-    engine = llm._engine(model_key)
-    raw = llm._complete(engine, messages, should_stop=should_stop, temperature=0.3)
+    raw = llm.complete(model_key, messages, should_stop=should_stop, temperature=0.3)
     answer = llm.split_think(raw)
     check = verify_citations(answer, refs)
     return {
@@ -203,20 +202,11 @@ def stream_answer(
     与 ask() 共用 build_messages 装配的 messages/refs，保证流式与非流式答案一致。
     """
     import llm
-    engine = llm._engine(model_key)
     parts: list[str] = []
     try:
-        for piece in engine.create_chat_completion(messages=messages, stream=True, temperature=0.3):
-            if should_stop and should_stop():
-                raise llm.Cancelled()
-            try:
-                delta = piece["choices"][0].get("delta") or {}
-            except (KeyError, IndexError, TypeError):
-                continue
-            text = delta.get("content") or ""
-            if text:
-                parts.append(text)
-                yield {"delta": text}
+        for text in llm.stream(model_key, messages, should_stop=should_stop, temperature=0.3):
+            parts.append(text)
+            yield {"delta": text}
     except llm.Cancelled:
         yield {"delta": "", "cancelled": True}
         return
