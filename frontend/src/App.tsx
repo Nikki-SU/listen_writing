@@ -1430,6 +1430,17 @@ function TranscriptPanel({
   // 重新跑说话人聚类（历史录音没有自动分人时也能补上，不需要重新转写）。
   const [detectingSpeakers, setDetectingSpeakers] = useState(false)
 
+  /** 整段重转：后端覆盖旧句子并提交新版本；旧稿可在版本历史里找回。 */
+  async function retryTranscribeNow() {
+    try {
+      await api.retryTranscribe(projectId, recordingId)
+      onError('')
+      onRetry()
+    } catch (e) {
+      onError(`重新转写失败：${String(e).replace(/^Error:\s*/, '')}`)
+    }
+  }
+
   // 按最新解析规则重新解析已导入的逐字稿（有原文则重放，无原文则修复被劈开的残句）。
   async function reparseRecording() {
     try {
@@ -2267,14 +2278,7 @@ function TranscriptPanel({
       <div style={{ marginTop: 40, textAlign: 'center', color: 'var(--danger)', fontSize: 14 }}>
         <div style={{ marginBottom: 12 }}>转写失败：{transcribe.error}</div>
         <button
-          onClick={async () => {
-            try {
-              await api.retryTranscribe(projectId, recordingId)
-              onRetry()
-            } catch (e) {
-              onError(`重新转写失败：${String(e)}`)
-            }
-          }}
+          onClick={() => void retryTranscribeNow()}
           style={{ fontSize: 13, padding: '6px 14px' }}
         >
           重新转写
@@ -2421,6 +2425,18 @@ function TranscriptPanel({
             localSentences.length > 0 && (
             <>
               <span className="tool-sep" />
+              {recording.source !== 'transcript' && (
+                <button
+                  className="text-tool"
+                  onClick={() => {
+                    if (!window.confirm('将用当前设置的转写模型重新识别整段录音，覆盖现在的转写稿。旧稿仍保留在版本历史里。确定继续吗？')) return
+                    void retryTranscribeNow()
+                  }}
+                  title="用当前设置里的转写模型重新识别整段录音，覆盖现有转写稿；旧稿可在版本历史中找回"
+                >
+                  重新转写
+                </button>
+              )}
               <button
                 className="text-tool"
                 onClick={() => setSpeakerPanelOpen((v) => !v)}

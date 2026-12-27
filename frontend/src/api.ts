@@ -1399,7 +1399,7 @@ function fileToBase64(file: File): Promise<string> {
   })
 }
 
-/** 转写失败后的重试；后端会复位状态并重新排队。 */
+/** 整段重新转写：用当前设置的 ASR 模型覆盖旧句子并提交新版本。 */
 export async function retryTranscribe(
   projectId: string,
   recordingId: string,

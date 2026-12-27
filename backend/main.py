@@ -1055,12 +1055,21 @@ def _replace_transcript(
         with _sentence_io_lock:
             storage.save_sentences(project_id, recording_id, collected)
             storage.save_transcript_md(project_id, recording_id, _sentences_to_markdown(collected))
+        # 重转后旧句子 id 全变，原脱敏标记的坐标不再对应任何句子。
+        # 只给新版本写 redactions=[] 不够，磁盘上的 redactions.json 也必须清空，
+        # 否则详情与导出仍会读到旧标记，按错位坐标替换新稿。
+        old_marks = storage.get_redactions(project_id, recording_id)
+        if old_marks:
+            storage.save_redactions(project_id, recording_id, [])
+        version_message = message or f"重新转写（{ASR_MODELS[engine_key]['label']}）"
+        if old_marks:
+            version_message += f"；清除 {len(old_marks)} 处失效脱敏标记"
         storage.commit_version(
             project_id,
             recording_id,
             collected,
             [],
-            message or f"重新转写（{ASR_MODELS[engine_key]['label']}）",
+            version_message,
             author_nick=storage.get_settings()["identity"]["nick"],
         )
         storage.update_recording(project_id, recording_id, asr_model=engine_key)
@@ -2088,8 +2097,17 @@ class Handler(BaseHTTPRequestHandler):
             if f"{project_id}/{recording_id}" in _transcribing:
                 self._send_json({"error": "该录音正在转写中"}, status=409)
                 return
-        storage.set_transcribe(project_id, recording_id, "transcribing", 0)
         asr_key = storage.get_settings().get("asr_model") or "whisper-small"
+        if model_state.state_of("asr", asr_key) is not model_state.ModelState.READY:
+            label = ASR_MODELS.get(asr_key, {}).get("label", asr_key)
+            self._send_json({
+                "error": (
+                    f"转写模型「{label}」没有下载完整，无法重新转写。"
+                    f"请在「设置 → 转写模型」里下载完，或换成别的已就绪模型。"
+                ),
+            }, status=409)
+            return
+        storage.set_transcribe(project_id, recording_id, "transcribing", 0)
         # 重试是重做整条录音，必须覆盖旧句子；原来的增量追加会把整篇复制一遍。
         threading.Thread(
             target=_replace_transcript, args=(project_id, recording_id, asr_key), daemon=True
