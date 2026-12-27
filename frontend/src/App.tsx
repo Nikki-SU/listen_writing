@@ -2138,6 +2138,12 @@ function TranscriptPanel({
     ...new Set([...localSentences.map((s) => s.speaker).filter(Boolean), ...roster]),
   ] as string[]
 
+  // 声纹识别进行中（自动后处理第 2 步或手动重新识别）：正文逐句标签显示「声纹识别中」，
+  // 声纹一落盘立刻被真实的彩色 Speaker 标签替换，不再只有顶部进度条在动。
+  const speakerStageActive =
+    (transcribe.status === 'postprocessing' && (transcribe.message || '').includes('第 2 步')) ||
+    detectingSpeakers
+
   /** 从当前选区取出句子内的字符区间（只统计文字，不含任何按钮）。 */
   function selectionRange(s: Sentence): { start: number; end: number } | null {
     return selectionRangeById(`stext-${s.id}`)
@@ -2962,7 +2968,8 @@ function TranscriptPanel({
 <SentenceLine
                       sentence={s}
                       order={speakerOrder}
-                      speakerTitle="点一下换下一位发言人；Shift + 点击把这一整段同标签的句子一起换"
+                      speakerTitle={speakerStageActive ? '正在识别这句话是谁说的…' : '点一下换下一位发言人；Shift + 点击把这一整段同标签的句子一起换'}
+                      speakerPending={speakerStageActive}
                       speakerOnClick={(e) => { e.stopPropagation(); void cycleSentenceSpeaker(s, e.shiftKey) }}
                       textId={`stext-${s.id}`}
                       textAttrs={{ 'data-coding-sentence': coding ? s.id : undefined }}

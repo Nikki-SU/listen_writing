@@ -5,6 +5,8 @@
 
 ## 已填的坑
 
+- [x] **声纹结果只在内存里，正文迟迟看不到发言人标签**（2026-12-27，用户指出「后端做了前端不做等于没做」）：`main._run_transcribe` 原来在声纹识别后只改内存列表 `sentences`，一直等到最慢的 AI 复查断句（可跑几十分钟）和繁简统一全做完才 `save_sentences`，正文读的还是没有 `speaker` 的旧 CSV，只有顶部进度条在动。修复：① 声纹 `assign_speakers` 一完成（含中途手动停止）立即 `save_sentences` + `save_transcript_md` 落盘，前端 0.5s 轮询同步 `localSentences` 立刻在正文显示彩色发言人标签；② 前端声纹阶段（自动第 2 步或手动「重新识别说话人」）正文逐句 `SpeakerTag` 显示蓝色微闪「声纹识别中」胶囊（新增 `pending` / `speakerPending` prop），不再只显示灰色「未标注」。
+
 - [x] **「停止点不动」只修被点到的那一处**（2026-12-27，用户严厉指出）：把全项目所有停止/取消入口一次拉齐核查，发现同类缺陷并一次性修复（同时写入 `UX设计原则.md` 第十一条作为长期硬规矩）：
   1. **知识库对话停止**（最严重）：`chatApi.askStream` 原来在 `fetch` 拿到响应头就返回句柄，导致 `send()` 的 `finally` 立即执行 `setAsking(false)`——流还在生成，按钮早就切回「发送」，用户看不到停止按钮；点 stop 只 abort 浏览器连接，后端要等下一次写 socket 失败才发现断开（LLM 首批 token 前 10–30 秒毫无感知，notice 一直「正在停止…」）。修复：`askStream` 改为同步返回 `{ abort, done }`；`send()` `await handle.done` 才结束 `asking`；`stop()` 立即 abort 并乐观显示「已停止生成」；后端 SSE `should_stop` 增加非阻塞 socket peek 检测客户端断开，0.1–0.2s 内终止 LLM worker。
   2. **协作材料 AI 纠错/整理断句停止**：原包在 `run()` 里，而 `run()` 首行 `if (busy) return`——忙时停止被吞掉。改为不受 busy 门控直接调用 + 乐观更新「正在停止…」。

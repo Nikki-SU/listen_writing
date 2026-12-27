@@ -883,11 +883,18 @@ def _run_transcribe(
             should_stop=lambda: key in _cancel_requested,
         )
         if key in _cancel_requested:
+            storage.save_sentences(project_id, recording_id, sentences)
             storage.set_transcribe(
                 project_id, recording_id, "stopped", P_SPEAKER_END,
                 message=f"已在说话人识别阶段停止，保留已转出的 {len(sentences)} 句。",
             )
             return
+
+        # 声纹一完成立刻把带 speaker 的句子写盘：正文 0.5s 轮询即可显示发言人标签，
+        # 绝不能等后面的 AI 复查断句（可能跑几十分钟）结束才统一落盘。
+        with _sentence_io_lock:
+            storage.save_sentences(project_id, recording_id, sentences)
+            storage.save_transcript_md(project_id, recording_id, _sentences_to_markdown(sentences))
 
         # ── 第 3 步 / 共 4 步：AI 复查断句（进度 80–98）──
         # 规则合并已经把碎片并成整句；若本地 AI 运行时就绪，再让模型复查一遍
