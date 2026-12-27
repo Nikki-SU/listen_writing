@@ -2970,6 +2970,31 @@ function TranscriptPanel({
                       order={speakerOrder}
                       speakerTitle={speakerStageActive ? '正在识别这句话是谁说的…' : '点一下换下一位发言人；Shift + 点击把这一整段同标签的句子一起换'}
                       speakerPending={speakerStageActive}
+                      badge={
+                        s.review_checking ? (
+                          <span
+                            style={{
+                              fontSize: 10, color: 'var(--primary)', background: 'var(--info-soft)',
+                              border: '1px solid var(--info-line)', borderRadius: 4, padding: '1px 5px',
+                              alignSelf: 'flex-start', whiteSpace: 'nowrap',
+                              animation: 'diag-blink 1s ease-in-out infinite',
+                            }}
+                          >
+                            AI 复查中
+                          </span>
+                        ) : s.review_note ? (
+                          <span
+                            title={s.review_note}
+                            style={{
+                              fontSize: 10, color: 'var(--success)', background: 'var(--success-soft)',
+                              border: '1px solid var(--success-line)', borderRadius: 4, padding: '1px 5px',
+                              alignSelf: 'flex-start', whiteSpace: 'nowrap', cursor: 'help',
+                            }}
+                          >
+                            已调断句
+                          </span>
+                        ) : undefined
+                      }
                       speakerOnClick={(e) => { e.stopPropagation(); void cycleSentenceSpeaker(s, e.shiftKey) }}
                       textId={`stext-${s.id}`}
                       textAttrs={{ 'data-coding-sentence': coding ? s.id : undefined }}

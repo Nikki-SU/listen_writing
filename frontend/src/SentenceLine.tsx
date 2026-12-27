@@ -13,6 +13,7 @@ export default function SentenceLine({
   speakerOnClick,
   speakerTitle,
   speakerPending,
+  badge,
   textId,
   textAttrs,
   onTextMouseUp,
@@ -26,6 +27,7 @@ export default function SentenceLine({
   speakerOnClick?: (e: MouseEvent<HTMLButtonElement>) => void
   speakerTitle?: string
   speakerPending?: boolean
+  badge?: ReactNode
   textId?: string
   textAttrs?: Record<string, string | undefined>
   onTextMouseUp?: (e: MouseEvent<HTMLSpanElement>) => void
@@ -40,6 +42,7 @@ export default function SentenceLine({
     <>
       <div className="transcript-line">
         <SpeakerTag speaker={sentence.speaker} order={order} onClick={speakerOnClick} title={speakerTitle} pending={speakerPending} />
+        {badge}
         <span
           id={textId}
           {...textAttrs}

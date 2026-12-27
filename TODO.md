@@ -5,6 +5,10 @@
 
 ## 已填的坑
 
+- [x] **第 2、3 步中断后「继续转写」退回重做**（2026-12-27，用户问「第二步/第三步做到一半会全部退回重新开始做，中途更新了别人是不是白跑了」）：原 `_resume_transcribe` 不管停在 ASR 还是后处理都只调 `_run_transcribe`（重载 ASR 引擎从末尾跑空转 + 重跑第 2 步声纹 + 从头重查第 3 步）。修复：① 新增人可读落盘 `pipeline.json`（`stage: asr/speaker/review/zh/done`、`speaker_done`、`review_done`、`review_cursor`）与 `review_notes.json`（跨重启保留「已调断句」标记）；② 抽出共用 `_run_postprocessing` 负责第 2–4 步并逐阶段/逐批更新游标；③ 新增 `_run_postprocess_resume` 线程函数，「继续转写」检测到断点在后处理阶段时直接调它——**不重载 ASR、不重转音频；声纹已完成就跳过声纹；复查按 `review_cursor` 起始游标接着查剩余批次**，`llm.review_segmentation` 增加 `start_index` 参数。端到端实测：第 3 步第 30 句模拟强杀 → 重启恢复 → 继续，ASR 与声纹调用次数均保持 1，复查 `start_index=[0, 30]` 接着完成，标记 4/4 句保留。
+
+- [x] **AI 复查断句从未真正生效 + 全查完才一次性展现**（2026-12-27，用户指出）：查代码挖出三个根因。① `main.py` 调用 `apply_ai_review(...)` 但**从未 import**，只要模型真给出调整建议就抛 `NameError` 被外层 `except Exception` 静默吞掉；② `apply_ai_review` 合并分支有 `if not _STRONG_END.search(...)` 拒绝带句号句合并，而转写规则合并给每句机械补了句号，等于把模型合并建议全拦掉；拆句还复用同一个 `id`（编辑/删除会串行）。③ 运行方式是把全部批次攒在内存里跑完最后才改句子和落盘，中途正文完全不变、看不到哪句有问题。修复：补 `sentence_merge.apply_ai_review` 调用链（`llm.review_segmentation` 内部逐批直接应用局部建议再拼回完整列表，删掉 `main.py` 里未导入的二次 `apply_ai_review` 调用）；合并听模型显式判断、拆分后半句生成新 id（`uuid.uuid4().hex[:12]`）、输入列表浅拷贝不污染调用方；每批 `on_batch` 立即写 `sentences.csv` 并在详情接口给当前批句子注入 `review_checking`、给被改句注入 `review_note`；前端 `Sentence` 加对应可选字段，`SentenceLine` 加 `badge` 插槽显示蓝色「AI 复查中」与绿色「已调断句」（hover 见具体原因），进度 message 同步显示「已检查 X/Y 句 · 已修正 N 句」。
+
 - [x] **声纹结果只在内存里，正文迟迟看不到发言人标签**（2026-12-27，用户指出「后端做了前端不做等于没做」）：`main._run_transcribe` 原来在声纹识别后只改内存列表 `sentences`，一直等到最慢的 AI 复查断句（可跑几十分钟）和繁简统一全做完才 `save_sentences`，正文读的还是没有 `speaker` 的旧 CSV，只有顶部进度条在动。修复：① 声纹 `assign_speakers` 一完成（含中途手动停止）立即 `save_sentences` + `save_transcript_md` 落盘，前端 0.5s 轮询同步 `localSentences` 立刻在正文显示彩色发言人标签；② 前端声纹阶段（自动第 2 步或手动「重新识别说话人」）正文逐句 `SpeakerTag` 显示蓝色微闪「声纹识别中」胶囊（新增 `pending` / `speakerPending` prop），不再只显示灰色「未标注」。
 
 - [x] **「停止点不动」只修被点到的那一处**（2026-12-27，用户严厉指出）：把全项目所有停止/取消入口一次拉齐核查，发现同类缺陷并一次性修复（同时写入 `UX设计原则.md` 第十一条作为长期硬规矩）：

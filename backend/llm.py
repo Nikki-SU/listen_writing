@@ -1198,11 +1198,17 @@ def review_segmentation(
     model_key: str | None = None,
     on_status: Callable[[str], None] | None = None,
     should_stop: Callable[[], bool] | None = None,
+    on_batch: Callable[[list[dict], int, int, dict[str, str]], None] | None = None,
+    start_index: int = 0,
 ) -> list[dict]:
-    """AI 判断断句是否正确，返回调整建议（不直接改句子）。
+    """AI 判断断句是否正确，逐批立即应用调整并回调（不攒到最后一次性改）。
 
-    返回 `[{"merge": [i, j]}, {"split": [i]}]`，由调用方决定是否应用。
-    运行时未安装时抛 RuntimeError，调用方应静默跳过（规则合并已经可用）。
+    返回应用了全部实时调整后的完整句子列表（含未参与复查的原样句）。
+    `on_batch(current_sentences, cursor, total_before, notes)` 每批结束调用一次：
+    - `current_sentences` 是截至当前的完整句子列表（前面批次已拆/并好的就在里面）；
+    - `cursor` 是已处理到的当前位置，`total_before` 是开始时总句数；
+    - `notes` 是 `{句子id: 调整说明}`，供界面在正文对应句子上标记。
+    每批局部建议只作用于本批切片再拼回，不会破坏后续批次的索引。
     """
     if not runtime_available():
         raise RuntimeError(RUNTIME_MISSING_MSG)
@@ -1210,17 +1216,23 @@ def review_segmentation(
     if key not in LLM_MODELS:
         raise ValueError(f"未知的 AI 模型：{key}")
 
-    items = [s for s in sentences if str(s.get("text") or "").strip()]
+    items = [dict(s) for s in sentences if str(s.get("text") or "").strip()]
     if len(items) < 2:
-        return []
+        return sentences
 
-    changes: list[dict] = []
-    for start in range(0, len(items), REVIEW_BATCH):
+    from sentence_merge import apply_ai_review as _apply_ai_review
+
+    current = list(items)
+    # 断点续跑：跳过 [0, start_index) 已复查过的句子，直接从游标继续。
+    cursor = max(0, min(int(start_index or 0), len(current)))
+    total_before = len(current)
+    applied_count = 0
+    while cursor < len(current):
         if should_stop is not None and should_stop():
             raise Cancelled()
-        batch = items[start:start + REVIEW_BATCH]
+        batch = [dict(s) for s in current[cursor:cursor + REVIEW_BATCH]]
         if on_status:
-            on_status(f"正在复查第 {start + 1}–{start + len(batch)} 句断句…")
+            on_status(f"正在复查第 {cursor + 1}–{cursor + len(batch)} 句断句（累计调整 {applied_count} 处）…")
         raw = split_think(complete(
             key,
             _review_messages(batch),
@@ -1230,12 +1242,22 @@ def review_segmentation(
             top_p=0.9,
             max_tokens=min(1024, max(128, len(batch) * 40)),
         ))
-        for change in _parse_review(raw, len(batch), batch):
-            # 批内索引要换算成全局索引，否则应用时会错位。
-            if "merge" in change:
-                a, b = change["merge"]
-                changes.append({"merge": [start + a, start + b]})
-            else:
-                changes.append({"split": [start + change["split"][0]]})
-    return changes
+        local_changes = _parse_review(raw, len(batch), batch) if raw else []
+        new_batch = _apply_ai_review(batch, local_changes) if local_changes else batch
+        notes: dict[str, str] = {}
+        if local_changes:
+            old_id_set = {s["id"] for s in batch}
+            old_text_set = {s.get("text") for s in batch}
+            for s in new_batch:
+                if s["id"] not in old_id_set:
+                    notes[s["id"]] = "AI 断句复查：这一句原本粘连了别的话，已在此拆开"
+            for s in new_batch:
+                if s["id"] not in notes and s.get("text") not in old_text_set:
+                    notes[s["id"]] = "AI 断句复查：这几句原本被切断，已合并成完整句"
+            applied_count += len(local_changes)
+            current = current[:cursor] + new_batch + current[cursor + len(batch):]
+        cursor += len(new_batch)
+        if on_batch:
+            on_batch(list(current), cursor, total_before, notes)
+    return current
 

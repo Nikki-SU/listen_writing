@@ -65,6 +65,10 @@ export type Sentence = {
   start_ms: number
   end_ms: number
   speaker: string
+  /** AI 复查断句标记（仅详情接口附加，不入 CSV）：调整原因说明 */
+  review_note?: string
+  /** AI 复查断句标记：该句正处于当前批次检查范围内 */
+  review_checking?: boolean
 }
 
 export type RecordingDetail = {

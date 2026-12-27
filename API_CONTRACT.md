@@ -174,6 +174,8 @@ data/
           recording.json                # 嵌套 → JSON（含时长 / 格式 / 转写状态）
           audio.{ext}                   # 音频二进制（唯一落目录的二进制）
           sentences.csv                 # 行式 → CSV（列：id,recording_id,index,text,start_ms,end_ms,speaker）
+          pipeline.json                 # 整理流水线断点（stage / speaker_done / review_done / review_cursor），供第 2–3 步中断续跑
+          review_notes.json             # AI 复查断句已修正句子的说明标记（句 id → 原因），详情接口附加 review_note / review_checking 给前端
           transcript.md                 # 正文稿 → Markdown
           versions/
             {stage}.{seq}.json          # 嵌套 → JSON（版本：diff + 完整句子快照，可复刻）

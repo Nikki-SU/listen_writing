@@ -344,6 +344,9 @@ def apply_ai_review(sentences: list[dict], changes: list[dict]) -> list[dict]:
     if not changes:
         return sentences
 
+    import uuid
+
+    sentences = [dict(x) for x in sentences]
     merge_after: set[int] = set()
     split_at: set[int] = set()
     for c in changes:
@@ -378,21 +381,22 @@ def apply_ai_review(sentences: list[dict], changes: list[dict]) -> list[dict]:
                     tail = tail[:-1].rstrip()
                 if tail and tail[-1] not in _SENTENCE_END:
                     tail += "。"
+                # 拆出的后半句必须给新 id：与首句共用 id 会让前端按 id 编辑/删除时串行。
                 out.append({**s, "text": head, "end_ms": mid})
-                out.append({**s, "text": tail, "start_ms": mid})
+                out.append({**s, "id": uuid.uuid4().hex[:12], "text": tail, "start_ms": mid})
                 i += 1
                 continue
         if i in merge_after and i + 1 < len(sentences):
             nxt = sentences[i + 1]
-            # 不合并已带句末标点的句子：那是完整一句，并起来就是错句。
-            if not _STRONG_END.search(str(s.get("text") or "").strip()):
-                out.append({
-                    **s,
-                    "text": join_texts([str(s.get("text") or ""), str(nxt.get("text") or "")]),
-                    "end_ms": int(nxt.get("end_ms") or 0),
-                })
-                i += 2
-                continue
+            # AI 复查显式判断「两句粘连/一句被切断」并要求合并时，不再用机械句末句号拦截：
+            # 转写规则合并给碎片都补了句号，用「有没有句号」判断会把模型的合并全拦掉。
+            out.append({
+                **s,
+                "text": join_texts([str(s.get("text") or ""), str(nxt.get("text") or "")]),
+                "end_ms": int(nxt.get("end_ms") or 0),
+            })
+            i += 2
+            continue
         out.append(s)
         i += 1
     for idx, s in enumerate(out):

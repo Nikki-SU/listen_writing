@@ -141,6 +141,8 @@ _transcribing: set[str] = set()  # "project_id/recording_id"
 # 用 set 而不是 Event，是为了让转写线程和 HTTP 线程都不必持有额外对象。
 _cancel_requested: set[str] = set()
 _stopping_since: dict[str, float] = {}  # 首次点停止的时刻，用于二次点击强制结束界面等待
+_review_notes: dict[str, dict[str, str]] = {}     # 句 id -> AI 复查断句调整说明（内存，详情接口附加给前端）
+_review_checking: dict[str, tuple[int, int]] = {} # 当前正在复查的句子下标区间 [lo, hi)
 
 # 转写线程与用户编辑都会读改写 sentences.csv：串行化，避免边出边改时互相覆盖。
 _sentence_io_lock = threading.Lock()
@@ -849,16 +851,98 @@ def _run_transcribe(
             )
             return
 
-        # ── 第 2 步 / 共 4 步：说话人聚类（进度 70–80）──
-        # 失败不影响转写，只是不标发言人。
-        # 整理阶段同样要能停：用户点了停止就得马上停，不能因为「反正在收尾了」
-        # 就把人晾在那里。停下时已转出的句子和已完成的步骤都保留。
+        # ── 后处理第 2–4 步：声纹 / AI 复查断句 / 繁简（支持断点续跑）──
+        _save_pipeline(
+            project_id, recording_id,
+            stage="speaker", speaker_done=False, review_done=False, review_cursor=0,
+        )
+        _review_notes.pop(key, None)
+        storage._write_json(_review_notes_path(project_id, recording_id), {})
+        _run_postprocessing(
+            project_id, recording_id, sentences,
+            audio_path=audio_path, run_speaker=True, run_review=True, review_start=0,
+        )
+    except Exception as e:  # noqa: BLE001 - 转写失败要如实落盘
+        storage.set_transcribe(project_id, recording_id, "error", 0, str(e))
+    finally:
+        with _transcribe_lock:
+            _transcribing.discard(key)
+            _cancel_requested.discard(key)
+            _stopping_since.pop(key, None)
+
+
+
+def _pipeline_path(project_id: str, recording_id: str) -> Path:
+    return storage.recording_dir(project_id, recording_id) / "pipeline.json"
+
+
+def _review_notes_path(project_id: str, recording_id: str) -> Path:
+    return storage.recording_dir(project_id, recording_id) / "review_notes.json"
+
+
+def _load_pipeline(project_id: str, recording_id: str) -> dict:
+    path = _pipeline_path(project_id, recording_id)
+    try:
+        if path.is_file():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+    except Exception:
+        pass
+    return {}
+
+
+def _save_pipeline(project_id: str, recording_id: str, **fields) -> None:
+    data = _load_pipeline(project_id, recording_id)
+    data.update(fields)
+    data["updated_at"] = storage.now_iso()
+    storage._write_json(_pipeline_path(project_id, recording_id), data)
+
+
+def _load_review_notes(project_id: str, recording_id: str) -> dict:
+    key = f"{project_id}/{recording_id}"
+    if key in _review_notes:
+        return _review_notes[key]
+    notes: dict[str, str] = {}
+    try:
+        path = _review_notes_path(project_id, recording_id)
+        if path.is_file():
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                notes = {str(k): str(v) for k, v in raw.items()}
+    except Exception:
+        pass
+    _review_notes[key] = notes
+    return notes
+
+
+class _CancelledStage(Exception):
+    pass
+
+
+def _run_postprocessing(
+    project_id: str,
+    recording_id: str,
+    sentences: list[dict],
+    *,
+    audio_path: str,
+    run_speaker: bool,
+    run_review: bool,
+    review_start: int,
+) -> bool:
+    """后处理第 2–4 步（支持从中间断点恢复），每阶段/每批完成即落盘。
+
+    返回 True 表示全部跑完并提交 0.1 版本；False 表示用户中途停止（已做部分保留）。
+    """
+    key = f"{project_id}/{recording_id}"
+
+    # ── 第 2 步：说话人识别（70–80）──
+    if run_speaker:
         if key in _cancel_requested:
             storage.set_transcribe(
                 project_id, recording_id, "stopped", P_TRANSCRIBE_END,
-                message=f"已在整理阶段停止，保留已转出的 {len(sentences)} 句。",
+                message=f"已在说话人识别前停止，保留已转出的 {len(sentences)} 句。",
             )
-            return
+            return False
         storage.set_transcribe(
             project_id, recording_id, "postprocessing", P_TRANSCRIBE_END,
             message="第 2 步 / 共 4 步：识别说话人…",
@@ -866,7 +950,6 @@ def _run_transcribe(
         last_diar = [-1, 0.0]
 
         def _diar_progress(frac: float, text: str) -> None:
-            """说话人识别子进度映射到 70–80：按整数百分比变化写盘（最多 11 次）。"""
             overall = int(P_TRANSCRIBE_END + (P_SPEAKER_END - P_TRANSCRIBE_END) * frac)
             now = time.monotonic()
             if overall != last_diar[0] or now - last_diar[1] >= 0.5:
@@ -883,101 +966,145 @@ def _run_transcribe(
             should_stop=lambda: key in _cancel_requested,
         )
         if key in _cancel_requested:
-            storage.save_sentences(project_id, recording_id, sentences)
+            with _sentence_io_lock:
+                storage.save_sentences(project_id, recording_id, sentences)
             storage.set_transcribe(
                 project_id, recording_id, "stopped", P_SPEAKER_END,
                 message=f"已在说话人识别阶段停止，保留已转出的 {len(sentences)} 句。",
             )
-            return
+            return False
 
-        # 声纹一完成立刻把带 speaker 的句子写盘：正文 0.5s 轮询即可显示发言人标签，
-        # 绝不能等后面的 AI 复查断句（可能跑几十分钟）结束才统一落盘。
+        # 声纹一完成立即落盘 + 写 speaker_done=True：下次续跑绝不重跑这一步
         with _sentence_io_lock:
             storage.save_sentences(project_id, recording_id, sentences)
             storage.save_transcript_md(project_id, recording_id, _sentences_to_markdown(sentences))
+    _save_pipeline(
+        project_id, recording_id,
+        stage="review", speaker_done=True, review_done=False, review_cursor=review_start,
+    )
 
-        # ── 第 3 步 / 共 4 步：AI 复查断句（进度 80–98）──
-        # 规则合并已经把碎片并成整句；若本地 AI 运行时就绪，再让模型复查一遍
-        # 「有没有断错」。模型只提建议，且只有它明确说错的地方才应用；
-        # 运行时未装 / 出错都静默跳过——规则结果已经是可用的。
+    # ── 第 3 步：AI 复查断句（80–98，逐批实时应用、游标落盘）──
+    total_review = max(1, len(sentences))
+    resume_from = max(0, min(int(review_start or 0), total_review)) if run_review else total_review
+    notes_map = _load_review_notes(project_id, recording_id)
+    _review_checking[key] = (resume_from, min(resume_from + llm.REVIEW_BATCH, len(sentences)))
+    start_progress = int(P_SPEAKER_END + (P_REVIEW_END - P_SPEAKER_END) * (resume_from / total_review)) if run_review else P_SPEAKER_END
+    storage.set_transcribe(
+        project_id, recording_id, "postprocessing", start_progress,
+        message=(
+            f"第 3 步 / 共 4 步：AI 复查断句"
+            f"（已检查 {resume_from}/{total_review} 句 · 已修正 {len(notes_map)} 句）"
+            + ("，从断点接着查" if resume_from > 0 and run_review else "")
+        ),
+    )
+
+    def _on_review_batch(current: list[dict], cursor: int, total: int, notes: dict[str, str]) -> None:
+        nonlocal sentences
+        sentences = current
+        if notes:
+            notes_map.update(notes)
+            storage._write_json(_review_notes_path(project_id, recording_id), notes_map)
+        _save_pipeline(project_id, recording_id, review_cursor=cursor, review_total=total)
+        next_end = min(cursor + llm.REVIEW_BATCH, len(current))
+        _review_checking[key] = (cursor, next_end)
+        frac = min(1.0, cursor / max(1, total))
+        overall = int(P_SPEAKER_END + (P_REVIEW_END - P_SPEAKER_END) * frac)
         storage.set_transcribe(
-            project_id, recording_id, "postprocessing", P_SPEAKER_END,
-            message="第 3 步 / 共 4 步：AI 复查断句…",
+            project_id, recording_id, "postprocessing", overall,
+            message=(
+                f"第 3 步 / 共 4 步：AI 复查断句"
+                f"（已检查 {min(cursor, total)}/{total} 句 · 已修正 {len(notes_map)} 句）"
+            ),
         )
+        with _sentence_io_lock:
+            storage.save_sentences(project_id, recording_id, current)
+            storage.save_transcript_md(project_id, recording_id, _sentences_to_markdown(current))
+        if key in _cancel_requested:
+            raise _CancelledStage()
 
-        def _review_status(text: str) -> None:
-            """AI 复查是分批跑的，把批次进度映射到 80–98。"""
-            import re as _re
-
-            m = _re.search(r"第 (\d+)[–-](\d+) 句", text)
-            if not m:
-                return
-            hi = int(m.group(2))
-            total = max(1, len([s for s in sentences if str(s.get("text") or "").strip()]))
-            frac = min(1.0, hi / total)
-            overall = int(P_SPEAKER_END + (P_REVIEW_END - P_SPEAKER_END) * frac)
-            storage.set_transcribe(
-                project_id, recording_id, "postprocessing", overall,
-                message=f"第 3 步 / 共 4 步：AI 复查断句（{hi}/{total} 句）",
+    try:
+        if run_review and llm.runtime_available() and len(sentences) >= 4:
+            sentences = llm.review_segmentation(
+                sentences,
+                storage.get_settings().get("llm_model"),
+                should_stop=lambda: key in _cancel_requested,
+                on_batch=_on_review_batch,
+                start_index=resume_from,
             )
+            print(f"[AI] 复查断句完成（本次从 {resume_from} 续跑）：{len(sentences)} 句", flush=True)
+    except (llm.Cancelled, _CancelledStage):
+        _review_checking.pop(key, None)
+        storage.set_transcribe(
+            project_id, recording_id, "stopped", P_REVIEW_END,
+            message=f"已在 AI 复查阶段停止（已完成部分已保存，再点「继续转写」从这里接着查）。保留 {len(sentences)} 句。",
+        )
+        return False
+    except Exception as e:  # noqa: BLE001
+        print(f"[AI] 复查断句跳过：{e}", flush=True)
+    finally:
+        _review_checking.pop(key, None)
 
-        try:
-            if llm.runtime_available() and len(sentences) >= 4:
-                changes = llm.review_segmentation(
-                    sentences,
-                    storage.get_settings().get("llm_model"),
-                    on_status=_review_status,
-                    should_stop=lambda: key in _cancel_requested,
-                )
-                if changes:
-                    reviewed = apply_ai_review(sentences, changes)
-                    if reviewed and len(reviewed) != len(sentences):
-                        print(f"[AI] 复查断句：{len(changes)} 条建议，"
-                              f"{len(sentences)} 句 → {len(reviewed)} 句")
-                        sentences = reviewed
-        except llm.Cancelled:
-            # 用户在整理阶段点了停止：保留句子，标成 stopped，可以续传/继续整理。
-            storage.set_transcribe(
-                project_id, recording_id, "stopped", P_REVIEW_END,
-                message=f"已在 AI 复查阶段停止，保留已转出的 {len(sentences)} 句。",
-            )
+    _save_pipeline(project_id, recording_id, stage="zh", speaker_done=True, review_done=True)
+
+    # ── 第 4 步：繁简统一 + 提交版本（98–100）──
+    storage.set_transcribe(
+        project_id, recording_id, "postprocessing", P_REVIEW_END,
+        message="第 4 步 / 共 4 步：统一繁简…",
+    )
+    sentences = _apply_zh_style(sentences)
+    storage.save_sentences(project_id, recording_id, sentences)
+    storage.save_transcript_md(project_id, recording_id, _sentences_to_markdown(sentences))
+    storage.save_version(project_id, recording_id, 0, 1, {
+        "recording_id": recording_id,
+        "version": "0.1",
+        "stage": 0,
+        "seq": 1,
+        "parent": "",
+        "author_nick": storage.get_settings()["identity"]["nick"],
+        "timestamp": storage.now_iso(),
+        "message": "初始转写",
+        "diff": [],
+        "sentences": sentences,
+        "redactions": [],
+    })
+    duration = _probe_duration_sec(audio_path) if audio_path else 0
+    storage.update_recording(
+        project_id, recording_id,
+        duration_sec=duration,
+        version={"stage": 0, "seq": 1, "current": "0.1"},
+    )
+    _save_pipeline(project_id, recording_id, stage="done", speaker_done=True, review_done=True)
+    storage.set_transcribe(project_id, recording_id, "done", 100)
+    return True
+
+
+def _run_postprocess_resume(project_id: str, recording_id: str) -> None:
+    """后处理中断后的断点续跑线程：绝不重新加载 ASR 或重转音频，只从断掉的步骤/游标继续。"""
+    key = f"{project_id}/{recording_id}"
+    with _transcribe_lock:
+        if key in _transcribing:
             return
-        except Exception as e:  # noqa: BLE001 - AI 复查失败不能影响已完成的转写
-            print(f"[AI] 复查断句跳过：{e}")
-
-        # ── 第 4 步 / 共 4 步：繁简统一（进度 98–100）──
-        storage.set_transcribe(
-            project_id, recording_id, "postprocessing", P_REVIEW_END,
-            message="第 4 步 / 共 4 步：统一繁简…",
+        _transcribing.add(key)
+        _cancel_requested.discard(key)
+    try:
+        recording = storage.get_recording(project_id, recording_id) or {}
+        audio_path = recording.get("audio_path") or ""
+        with _sentence_io_lock:
+            sentences = storage.load_sentences(project_id, recording_id)
+        pl = _load_pipeline(project_id, recording_id)
+        # 兼容旧版无 pipeline.json 的录音：句子里已有 speaker 就视为声纹已完成
+        has_speaker = any(s.get("speaker") for s in sentences)
+        speaker_done = bool(pl.get("speaker_done")) or has_speaker
+        review_done = bool(pl.get("review_done"))
+        review_cursor = int(pl.get("review_cursor") or 0) if (speaker_done and not review_done) else 0
+        _run_postprocessing(
+            project_id, recording_id, sentences,
+            audio_path=audio_path,
+            run_speaker=not speaker_done,
+            run_review=not review_done,
+            review_start=review_cursor,
         )
-        # 繁简统一（设置项，默认简体）。放在最后一步：前面的说话人聚类、
-        # AI 复查都只看文字内容，不受繁简影响；这里改完直接落盘。
-        sentences = _apply_zh_style(sentences)
-
-        storage.save_sentences(project_id, recording_id, sentences)
-        storage.save_transcript_md(project_id, recording_id, _sentences_to_markdown(sentences))
-        storage.save_version(project_id, recording_id, 0, 1, {
-            "recording_id": recording_id,
-            "version": "0.1",
-            "stage": 0,
-            "seq": 1,
-            "parent": "",
-            "author_nick": storage.get_settings()["identity"]["nick"],
-            "timestamp": storage.now_iso(),
-            "message": "初始转写",
-            "diff": [],
-            "sentences": sentences,
-            "redactions": [],
-        })
-        duration = _probe_duration_sec(audio_path)
-        storage.update_recording(
-            project_id,
-            recording_id,
-            duration_sec=duration,
-            version={"stage": 0, "seq": 1, "current": "0.1"},
-        )
-        storage.set_transcribe(project_id, recording_id, "done", 100)
-    except Exception as e:  # noqa: BLE001 - 转写失败要如实落盘
+    except Exception as e:  # noqa: BLE001
         storage.set_transcribe(project_id, recording_id, "error", 0, str(e))
     finally:
         with _transcribe_lock:
@@ -985,6 +1112,9 @@ def _run_transcribe(
             _cancel_requested.discard(key)
             _stopping_since.pop(key, None)
 
+
+def run_review_needed(pl: dict, speaker_done: bool, review_done: bool) -> bool:
+    return speaker_done and not review_done
 
 def _replace_transcript(
     project_id: str,
@@ -1652,6 +1782,20 @@ class Handler(BaseHTTPRequestHandler):
             if current and not recording.get("version"):
                 recording["version"] = current
             sentences = storage.load_sentences(project_id, recording_id)
+            rkey = f"{project_id}/{recording_id}"
+            notes_map = _load_review_notes(project_id, recording_id)
+            rng = _review_checking.get(rkey)
+            if notes_map or rng:
+                lo, hi = rng or (-1, -1)
+                enriched = []
+                for idx, item in enumerate(sentences):
+                    item2 = dict(item)
+                    if item["id"] in notes_map:
+                        item2["review_note"] = notes_map[item["id"]]
+                    if lo <= idx < hi:
+                        item2["review_checking"] = True
+                    enriched.append(item2)
+                sentences = enriched
             self._send_json({
                 "recording": recording,
                 "transcribe": recording.get("transcribe", {"status": "pending", "progress": 0, "error": ""}),
@@ -2191,6 +2335,24 @@ class Handler(BaseHTTPRequestHandler):
             _cancel_requested.discard(key)
         with _sentence_io_lock:
             existing = storage.load_sentences(project_id, recording_id)
+        # 后处理阶段（声纹 / AI 复查断句）中断：绝不退回第 1 步重载 ASR 或从头重跑第 2 步，
+        # 直接走断点续跑（按 pipeline.json 决定接着做哪一步、复查从哪个游标开始）。
+        pl = _load_pipeline(project_id, recording_id)
+        post_stage = pl.get("stage") in ("speaker", "review", "zh") and pl.get("stage") != "done"
+        cur_prog = int((recording.get("transcribe") or {}).get("progress") or 0)
+        if existing and (post_stage or cur_prog >= P_TRANSCRIBE_END):
+            storage.set_transcribe(
+                project_id, recording_id, "postprocessing", min(max(cur_prog, P_TRANSCRIBE_END), P_REVIEW_END),
+                message="正在从上次中断的位置继续整理（不会重跑已完成的转写与识别）…",
+            )
+            threading.Thread(
+                target=_run_postprocess_resume, args=(project_id, recording_id), daemon=True
+            ).start()
+            self._send_json({
+                "ok": True, "status": "postprocessing",
+                "resumed_from": 0, "existing": len(existing), "postprocess": True,
+            })
+            return
         if not existing:
             # 一句都没有，续传等同于从头转写。
             storage.set_transcribe(project_id, recording_id, "transcribing", 0)
