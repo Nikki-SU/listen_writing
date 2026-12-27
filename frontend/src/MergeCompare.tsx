@@ -25,8 +25,8 @@ export type MergeGroup = {
   ids: string[]
   /** 合并后的正文 */
   text: string
-  /** auto=AI 自动合并；manual=用户手动合并 */
-  kind: 'auto' | 'manual'
+  /** AI 自动合并 */
+  kind: 'auto'
   /** 为什么这么合并（只对 auto 有意义，显示给人审阅） */
   reason?: string
 }
@@ -42,12 +42,8 @@ export default function MergeCompare({
   onAccept,
   onReject,
   rejected,
-  picked,
-  onPickedChange,
-  onMakeManual,
   onApply,
   onClose,
-  onClearManual,
 }: {
   sentences: Sentence[]
   groups: MergeGroup[]
@@ -62,16 +58,9 @@ export default function MergeCompare({
   onReject: (g: MergeGroup) => void
   /** 已被用户排除的组 key（ids.join('|')） */
   rejected: Set<string>
-  /** 当前勾选的句子 id（由上层持有，因为要据此生成手动合并组） */
-  picked: Set<string>
-  onPickedChange: (next: Set<string>) => void
-  /** 把这几句合并成一组（手动合并） */
-  onMakeManual: (ids: string[]) => void
   /** 应用全部已接受的合并 */
   onApply: () => void
   onClose: () => void
-  /** 清空手动勾选 */
-  onClearManual: () => void
 }) {
 
   const groupKey = (g: MergeGroup) => g.ids.join('|')
@@ -83,8 +72,7 @@ export default function MergeCompare({
     return map
   }, [groups])
 
-  const autoCount = groups.filter((g) => g.kind === 'auto').length
-  const manualCount = groups.filter((g) => g.kind === 'manual').length
+  const autoCount = groups.length
 
   /**
    * 把句子列表展开成「行」：
@@ -135,20 +123,6 @@ export default function MergeCompare({
     })
   }, [sentences, groupOf])
 
-  function togglePick(id: string) {
-    const next = new Set(picked)
-    if (next.has(id)) next.delete(id)
-    else next.add(id)
-    onPickedChange(next)
-  }
-
-  /** 勾选的句子必须连续才能手动合并 */
-  const pickedList = sentences.filter((s) => picked.has(s.id))
-  const pickedIndexes = pickedList.map((s) => s.index)
-  const pickedContiguous =
-    pickedList.length >= 2 &&
-    pickedIndexes.every((v, i) => i === 0 || v === pickedIndexes[i - 1] + 1)
-
   function accept(g: MergeGroup) { onAccept(g) }
   function reject(g: MergeGroup) { onReject(g) }
 
@@ -177,20 +151,11 @@ export default function MergeCompare({
         <span style={{ color: 'var(--text)', fontWeight: 600 }}>原文 {sentences.length} 句</span>
         <span style={{ color: 'var(--text-muted)' }}>·</span>
         <span style={{ color: 'var(--success)' }}>AI 合并 {autoCount} 处</span>
-        {manualCount > 0 && (
-          <>
-            <span style={{ color: 'var(--text-muted)' }}>·</span>
-            <span style={{ color: 'var(--info)' }}>我手动合并 {manualCount} 处</span>
-          </>
-        )}
         <span style={{ color: 'var(--text-muted)' }}>·</span>
         <span style={{ color: 'var(--text-secondary)' }}>可减少 {totalReducible} 句</span>
         {busy && <span style={{ color: 'var(--primary)' }}>{stage || '处理中…'}</span>}
 
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6 }}>
-          {manualCount > 0 && (
-            <button type="button" onClick={onClearManual} style={smallBtn}>清空手动合并</button>
-          )}
           <button
             type="button"
             onClick={onApply}
@@ -225,8 +190,8 @@ export default function MergeCompare({
           color: 'var(--text-secondary)',
         }}
       >
-        <div>原始句子（勾选连续几句可手动合并）</div>
-        <div>合并后（绿＝AI 判断　蓝＝我手动合并）</div>
+        <div>原始句子</div>
+        <div>合并后（绿＝AI 判断）</div>
       </div>
 
       {/* ---- 对照列表 ---- */}
@@ -245,23 +210,14 @@ export default function MergeCompare({
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr' }}>
           {rows.map((row) => {
             const { s, group, span, covered, startRow } = row
-            const isPicked = picked.has(s.id)
             const inGroup = Boolean(group)
             const key = group ? groupKey(group) : ''
             const isRejected = group ? rejected.has(key) : false
             const isAccepted = Boolean(group) && !isRejected
 
-            // 左栏背景：属于某个合并组 → 绿/蓝淡染；手动勾选 → 主色描边
-            const leftBg = inGroup
-              ? group!.kind === 'auto'
-                ? 'var(--success-soft)'
-                : 'var(--info-soft)'
-              : 'transparent'
-            const leftBar = inGroup
-              ? `3px solid ${group!.kind === 'auto' ? 'var(--success)' : 'var(--info)'}`
-              : isPicked
-                ? '3px solid var(--primary)'
-                : '3px solid transparent'
+            // 左栏背景：属于某个合并组 → 绿色淡染
+            const leftBg = inGroup ? 'var(--success-soft)' : 'transparent'
+            const leftBar = inGroup ? '3px solid var(--success)' : '3px solid transparent'
 
             return (
               <div key={s.id} style={{ display: 'contents' }}>
@@ -280,19 +236,6 @@ export default function MergeCompare({
                     minWidth: 0,
                   }}
                 >
-                  <button
-                    type="button"
-                    onClick={() => togglePick(s.id)}
-                    title={isPicked ? '取消选择' : '选择这一句（勾选连续几句可合并）'}
-                    aria-pressed={isPicked}
-                    style={
-                      isPicked
-                        ? { ...chkBtn, background: 'var(--primary)', borderColor: 'var(--primary)', color: 'var(--surface)' }
-                        : chkBtn
-                    }
-                  >
-                    {isPicked ? '✓' : ''}
-                  </button>
                   <button
                     type="button"
                     onClick={(e) => { e.stopPropagation(); onSeek(s, true) }}
@@ -337,11 +280,7 @@ export default function MergeCompare({
                       padding: '8px 10px',
                       borderBottom: '1px solid var(--surface-sunken)',
                       borderLeft: '1px solid var(--surface-sunken)',
-                      background: group
-                        ? group.kind === 'auto'
-                          ? 'var(--success-soft)'
-                          : 'var(--info-soft)'
-                        : 'transparent',
+                      background: group ? 'var(--success-soft)' : 'transparent',
                       opacity: isRejected ? 0.5 : 1,
                       minWidth: 0,
                     }}
@@ -408,47 +347,6 @@ export default function MergeCompare({
         </div>
       </div>
 
-      {/* ---- 底部：手动合并条（勾选了句子才出现） ---- */}
-      {pickedList.length > 0 && (
-        <div
-          style={{
-            flexShrink: 0,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 10,
-            padding: '8px 12px',
-            marginTop: 8,
-            background: 'var(--info-soft)',
-            border: '1px solid var(--info-line)',
-            borderRadius: 8,
-            fontSize: 12,
-          }}
-        >
-          <span style={{ color: 'var(--info)', fontWeight: 600 }}>
-            已勾选 {pickedList.length} 句
-          </span>
-          <span style={{ color: 'var(--text-secondary)' }}>
-            {pickedContiguous
-              ? `第 ${pickedIndexes[0] + 1}–${pickedIndexes[pickedIndexes.length - 1] + 1} 句，连续，可以合并`
-              : '不连续，只能合并连续相邻的句子'}
-          </span>
-          <button type="button" onClick={onClearManual} style={{ ...smallBtn, marginLeft: 'auto' }}>
-            取消勾选
-          </button>
-          <button
-            type="button"
-            disabled={!pickedContiguous}
-            onClick={() => onMakeManual(pickedList.map((x) => x.id))}
-            style={
-              pickedContiguous
-                ? { ...applyBtn, background: 'var(--info)' }
-                : { ...applyBtn, background: 'var(--surface-sunken)', color: 'var(--text-muted)', cursor: 'not-allowed' }
-            }
-          >
-            合并这 {pickedList.length} 句
-          </button>
-        </div>
-      )}
     </div>
   )
 }
@@ -456,25 +354,6 @@ export default function MergeCompare({
 function fmtMs(ms: number) {
   const sec = Math.floor((ms || 0) / 1000)
   return `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`
-}
-
-const chkBtn: CSSProperties = {
-  width: 18,
-  height: 18,
-  flexShrink: 0,
-  marginTop: 3,
-  display: 'inline-flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  padding: 0,
-  borderRadius: 4,
-  border: '1.5px solid var(--line-strong)',
-  background: 'var(--surface)',
-  cursor: 'pointer',
-  fontSize: 11,
-  fontWeight: 700,
-  lineHeight: 1,
-  color: 'transparent',
 }
 
 const actBtn: CSSProperties = {
@@ -487,17 +366,6 @@ const actBtn: CSSProperties = {
   borderRadius: 4,
   cursor: 'pointer',
   padding: 0,
-}
-
-const smallBtn: CSSProperties = {
-  fontSize: 11,
-  padding: '3px 10px',
-  minHeight: 24,
-  borderRadius: 4,
-  border: '1px solid var(--line-strong)',
-  background: 'var(--surface)',
-  color: 'var(--text-secondary)',
-  cursor: 'pointer',
 }
 
 const applyBtn: CSSProperties = {

@@ -63,6 +63,41 @@ export async function fetchHealth(): Promise<boolean> {
   }
 }
 
+export interface DiagItem {
+  id: string
+  group: string
+  group_label: string
+  label: string
+  kind: string
+  status: 'idle' | 'checking' | 'ok' | 'fail'
+  reason: string
+  ms: number
+  checked_at: string
+  order: number
+}
+
+export interface DiagSnapshot {
+  scope: string
+  running: boolean
+  updated_at: string
+  items: DiagItem[]
+}
+
+export async function fetchDiagnostics(): Promise<DiagSnapshot> {
+  const data = await json<DiagSnapshot>(await fetch(`${BACKEND}/api/diagnostics`))
+  return data
+}
+
+export async function startDiagnostics(
+  scope: 'active' | 'all' | 'asr' | 'llm' | 'mineru' | 'embed' | 'speaker' | 'backend' = 'active',
+): Promise<void> {
+  await json(await fetch(`${BACKEND}/api/diagnostics/start`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ scope }),
+  }))
+}
+
 export async function fetchVersion(): Promise<Version> {
   const data = await json<{ version: Version; root?: string }>(await fetch(`${BACKEND}/api/version`))
   return { ...data.version, root: data.root }

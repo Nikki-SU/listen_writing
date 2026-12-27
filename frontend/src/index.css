@@ -120,20 +120,107 @@ body {
   letter-spacing: 0.01em;
   color: var(--text);
 }
-.app-health {
-  width: 7px;
-  height: 7px;
+/* 组件健康检测点：检测中蓝色一亮一暗，完成后绿/红 */
+.diag-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  padding: 4px 6px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.diag-cluster:hover {
+  background: var(--surface-sunken);
+}
+.diag-dot {
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   flex-shrink: 0;
-  cursor: help;
 }
-.app-health.up {
+.diag-dot.checking {
+  background: var(--primary);
+  animation: diag-blink 0.85s ease-in-out infinite;
+}
+.diag-dot.ok {
   background: var(--success);
-  box-shadow: 0 0 0 3px rgb(28 122 62 / 0.14);
+  box-shadow: 0 0 0 2px rgb(28 122 62 / 0.14);
 }
-.app-health.down {
+.diag-dot.fail {
   background: var(--danger);
-  box-shadow: 0 0 0 3px rgb(179 38 30 / 0.14);
+  box-shadow: 0 0 0 2px rgb(179 38 30 / 0.14);
+}
+.diag-dot.idle {
+  background: var(--line-strong);
+}
+@keyframes diag-blink {
+  0%, 100% { opacity: 0.25; }
+  50% { opacity: 1; }
+}
+.diag-popover {
+  position: fixed;
+  top: 54px;
+  left: 16px;
+  z-index: 60;
+  width: 420px;
+  max-height: 70vh;
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  box-shadow: 0 10px 32px rgba(16, 24, 40, 0.16);
+  padding: 10px 12px;
+  font-size: 12px;
+}
+.diag-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.diag-head button {
+  padding: 2px 8px;
+  font-size: 11px;
+  border-radius: 4px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  cursor: pointer;
+}
+.diag-head button:first-of-type {
+  margin-left: auto;
+}
+.diag-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.diag-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.diag-label {
+  flex-shrink: 0;
+  color: var(--text);
+}
+.diag-reason {
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.diag-empty, .diag-foot {
+  color: var(--text-muted);
+  font-size: 11px;
+  margin-top: 8px;
+}
+.diag-foot {
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
 }
 
 /* 分段导航：工作空间 / 工作模式两组 */

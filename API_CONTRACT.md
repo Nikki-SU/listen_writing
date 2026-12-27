@@ -15,6 +15,8 @@
 | 编号 | 方向 | 路径 · 方法 | 请求 | 响应 | 备注 |
 |---|---|---|---|---|---|
 | H-1 | 后端 | `GET /api/health` | 无 | `{"status":"ok"}` | 前端启动后用来确认后端在线 |
+| H-2 | 后端 | `GET /api/diagnostics` | 无 | `{"scope":"active\|all\|asr\|llm\|mineru\|embed\|speaker\|backend","running":bool,"updated_at":"","items":[{id,group,group_label,label,kind,status:"idle\|checking\|ok\|fail",reason,ms,checked_at,order}]}` | 组件健康检测快照；前端轮询此接口点亮/熄灭检测点 |
+| H-3 | 后端 | `POST /api/diagnostics/start` | `{"scope":"active\|all\|asr\|llm\|mineru\|embed\|speaker\|backend"}` | `{"started":true,"scope":"","ids":[...]}`（202） | 后台真实检测：`active`=主页当前在用组件；`all`=设置页一键全检；分区名=设置页该部分按钮。ASR 静音试转、LLM 1 token 推理、Embedding 向量化、声纹特征提取、MinerU 隔离环境 import，异常记为该项 `fail` + 原因 |
 | V-1 | 后端 | `GET /api/version` | 无 | `{"version":{"frontend":1,"backend":1,"model":1,"data":1},"root":"/path/to/app"}` | 软件版本号。`frontend` 段同时代表「嵌入文件整包」的版本：后端源码 / 启动脚本 / requirements 任一处变化都必须 +1，否则老页面收不到本地文件更新。`backend` 段只在后端运行时代码变化时 +1，用于决定是否重启。`root` 是进程实际运行的项目根目录，供前端诊断「更新写到了另一个文件夹」 |
 | U-1 | 后端 | `POST /api/restart` | 无 | `{"status":"restarting"}` | 更新本地文件后重启后端：回包后进程以**退出码 86** 结束，启动器据此重装依赖并重启；不是 86 时启动器正常退出 |
 | P-1 | 后端 | `POST /api/projects` | `{"name":"项目名","description":"说明"}` | `{"project":{...}}` | 创建项目（description 可空） |

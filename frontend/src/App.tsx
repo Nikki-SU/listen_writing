@@ -119,6 +119,8 @@ function statusColor(status: string): string {
 
 export default function App() {
   const [health, setHealth] = useState<'checking' | 'ok' | 'down'>('checking')
+  const [diag, setDiag] = useState<api.DiagSnapshot | null>(null)
+  const [diagOpen, setDiagOpen] = useState(false)
   const [projects, setProjects] = useState<Project[]>([])
   const [projectId, setProjectId] = useState<string | null>(null)
   const [recordings, setRecordings] = useState<Recording[]>([])
@@ -268,6 +270,28 @@ export default function App() {
       clearInterval(timer)
     }
   }, [health, boot])
+
+  // 组件健康检测：主页只测当前正在使用的组件；后端真实探测，前端轮询亮灯。
+  // 检测中蓝色一亮一暗，完成后绿（可用）/红（不可用）。设置页的分组/全量检测
+  // 也会写进同一份状态，关掉设置后顶栏检测点同步显示这些结果。
+  useEffect(() => {
+    if (health !== 'ok') return
+    let alive = true
+    void api.startDiagnostics('active').catch(() => undefined)
+    const timer = window.setInterval(async () => {
+      if (!alive) return
+      try {
+        const snap = await api.fetchDiagnostics()
+        if (alive) setDiag(snap)
+      } catch {
+        // 后端短暂不可用时保留上次检测点，由上面的 health 监控接管
+      }
+    }, 700)
+    return () => {
+      alive = false
+      clearInterval(timer)
+    }
+  }, [health])
 
   const refreshRecordings = useCallback(async (pid: string) => {
     try {
@@ -654,6 +678,9 @@ export default function App() {
   // 后端没连上时整页只保留部署引导，不再渲染那排灰掉的顶栏按钮。
   // 初次使用本来就是「只有前端、没有后端」：用户需要的是明确的三步引导，
   // 而不是一堆点不动的工作台入口（看起来像软件坏了，或变成了另一个页面）。
+  const diagItems = (diag?.items ?? []).filter((i) => i.status !== 'idle')
+  const diagActive = diagItems.some((i) => i.status === 'checking')
+
   const showGuide = guideOpen || (health === 'down' && !restarting)
   if (showGuide) {
     const forcedGuide = health === 'down' && !restarting
@@ -793,12 +820,43 @@ export default function App() {
           <span className="app-title">访谈工作台</span>
         </div>
 
-        {/* 连接状态：绿=已连接，红=未连接；细节只在 hover 的 title 里 */}
-        <span
-          className={`app-health ${health === 'ok' ? 'up' : 'down'}`}
-          title={health === 'ok' ? '本地后端已连接 · 录音不出本机' : '本地后端未连接'}
-          aria-label={health === 'ok' ? '已连接' : '未连接'}
-        />
+        {/* 组件健康检测点：检测中蓝色一亮一暗，完成后绿/红；点开看逐项原因 */}
+        <div
+          className="diag-cluster"
+          onClick={() => setDiagOpen((v) => !v)}
+          title="组件健康检测（点击展开明细）"
+          aria-label="组件健康检测"
+        >
+          {(diagItems.length > 0 ? diagItems : [{ id: 'pending', label: '正在检测', status: 'checking' } as api.DiagItem]).map((i) => (
+            <span
+              key={i.id}
+              className={`diag-dot ${i.status}`}
+              title={`${i.label}：${i.reason || (i.status === 'checking' ? '正在检测…' : '')}`}
+            />
+          ))}
+        </div>
+        {diagOpen && (
+          <div className="diag-popover" onClick={(e) => e.stopPropagation()}>
+            <div className="diag-head">
+              <span>组件健康检测</span>
+              <button onClick={() => void api.startDiagnostics('active')} title="重新检测当前在用的组件">重测当前</button>
+              <button onClick={() => setDiagOpen(false)} title="关闭">×</button>
+            </div>
+            <div className="diag-list">
+              {diagItems.map((i) => (
+                <div key={i.id} className="diag-row">
+                  <span className={`diag-dot ${i.status}`} />
+                  <span className="diag-label">{i.group_label} · {i.label}</span>
+                  <span className="diag-reason" title={i.reason}>{i.reason}</span>
+                </div>
+              ))}
+              {diagItems.length === 0 && <div className="diag-empty">等待后端返回检测结果…</div>}
+            </div>
+            <div className="diag-foot">
+              {diagActive ? '检测中…' : '全部检测在后端真实试跑，设置里可逐组或一键全检'}
+            </div>
+          </div>
+        )}
 
         {/* 中：工作空间（我的录音 / 共享任务） */}
         <nav className="seg-nav" aria-label="工作空间">
@@ -1454,16 +1512,8 @@ function TranscriptPanel({
       onError(`重新解析失败：${String(e).replace(/^Error:\s*/, '')}`)
     }
   }
-  // 多句合并：点句子自行涂色分组（涂色且连续为一组），最后一次性合并所有组（ASR 常按逗号切碎）。
-  const [mergeMode, setMergeMode] = useState(false)
-  // 用户手动合并出来的组：[[id, id], ...]。和涂色画笔并存——
-  // 画笔是旧交互（蓝/橙两组），手动合并是新交互（勾选连续句子）。
-  const [manualGroups, setManualGroups] = useState<string[][]>([])
-  /** 合并视图里勾选的句子 id（手动合并用） */
-  const [manualPick, setManualPick] = useState<Set<string>>(new Set())
   /** AI 合并里被用户点 ✕ 排除的组（key = ids.join('|')）。默认全接受。 */
   const [rejectedAuto, setRejectedAuto] = useState<Set<string>>(new Set())
-  // 间隔上色合并：顶部选择画笔颜色（蓝 / 白 / 橙），点句子涂色；蓝、橙各代表一组，白色不参与合并，同色且连续才成组。
   const [merging, setMerging] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
   const [marks, setMarks] = useState<RedactionMark[]>(detail.redactions ?? [])
@@ -2003,8 +2053,7 @@ function TranscriptPanel({
   //
   // 两种来源同时显示：
   //   绿色 = AI 自动断句合并（resegPreview 里的 source_ids）
-  //   蓝色 = 用户勾选连续句子手动合并（manualGroups）
-  // 都渲染成 MergeGroup，交给 MergeCompare 做左右对齐。
+  // 渲染成 MergeGroup，交给 MergeCompare 做左右对齐。
 
   const autoMergeGroups: MergeGroup[] = []
   if (resegPreview) {
@@ -2024,43 +2073,16 @@ function TranscriptPanel({
     })
   }
 
-  const manualMergeGroups: MergeGroup[] = []
-  manualGroups.forEach((ids) => {
-    const items = ids
-      .map((id) => localSentences.find((s) => s.id === id))
-      .filter((x): x is Sentence => Boolean(x))
-    if (items.length < 2) return
-    manualMergeGroups.push({
-      ids,
-      // 手动合并的正文：去掉句末标点后用逗号连起来，再补句号
-      text: items.map((x) => x.text.trim().replace(/[，。；：、,.!?;:…]+$/, '')).join('，') + '。',
-      kind: 'manual',
-      reason: '你自己勾选的',
-    })
-  })
-
-  const allMergeGroups: MergeGroup[] = [...autoMergeGroups, ...manualMergeGroups]
-
   // 右侧改为对照/合并栏：同一时间只显示一种评审模式，避免三个面板抢位置。
-  // 合并视图统一走 MergeCompare：AI 的 reseg 建议和手动合并都在里面。
   const reviewMode: 'polish' | 'merge' | null =
     resegOpen && (resegmenting || resegPreview)
       ? 'merge'
       : polishOpen && (polishing || suggestions.length > 0)
         ? 'polish'
-        : mergeMode || manualGroups.length > 0
-          ? 'merge'
-          : null
+        : null
 
   // 纠错右侧按句 id 对齐：AI 建议必须落在它对应的那一句右边。
 
-
-  /** 把勾选的连续句子变成一组手动合并。 */
-  function makeManualGroup(ids: string[]) {
-    if (ids.length < 2) return
-    setManualGroups((prev) => [...prev, ids])
-    setManualPick(new Set())
-  }
 
   /** 接受一处合并：从「已排除」里拿掉。 */
   function acceptMergeGroup(g: MergeGroup) {
@@ -2078,23 +2100,13 @@ function TranscriptPanel({
     setRejectedAuto((prev) => new Set(prev).add(g.ids.join('|')))
   }
 
-  /**
-   * 应用合并。
-   *
-   * 两种来源走同一个后端接口 POST /sentences/merge，因为对后端来说
-   * 「把这几句并成一句」是同一件事，没必要分两个端点。
-   * AI 的合并和手动的合并一起提交，一次写版本。
-   */
+  /** 应用 AI 整理断句：默认全部提交，只有用户明确点 ✕ 的才排除。 */
   async function applyMerges() {
     const groups: string[][] = []
-    // AI 的：默认全部提交，只有用户明确点 ✕ 的才排除。
-    // 用户要的是「批量通过」，不能逼人一组组点 ✓ 才肯干活。
     autoMergeGroups.forEach((g) => {
       if (rejectedAuto.has(g.ids.join('|'))) return
       groups.push(g.ids)
     })
-    // 手动的：用户自己勾的就是要合并的，全部提交
-    manualMergeGroups.forEach((g) => groups.push(g.ids))
     if (groups.length === 0 || merging) return
 
     setMerging(true)
@@ -2103,8 +2115,6 @@ function TranscriptPanel({
       setLocalSentences(res.sentences)
       setMarks(res.redactions ?? [])
       if (res.current) setVersion(res.current)
-      setManualGroups([])
-      setManualPick(new Set())
       setRejectedAuto(new Set())
       setResegPreview(null)
       setResegOpen(false)
@@ -2444,17 +2454,6 @@ function TranscriptPanel({
                 style={speakerPanelOpen ? { background: 'var(--info-soft)', borderColor: 'var(--primary-line)', color: 'var(--primary)' } : undefined}
               >
                 发言人
-              </button>
-              <button
-                className="text-tool"
-                onClick={() => {
-                  setMergeMode((v) => !v)
-                  setEditingId(null)
-                }}
-                title={mergeMode ? '退出合并' : '把被 ASR 切碎的连续句子合并成一句'}
-                style={mergeMode ? { background: 'var(--info-soft)', borderColor: 'var(--primary-line)', color: 'var(--primary)' } : undefined}
-              >
-                {mergeMode ? '退出合并' : '合并句子'}
               </button>
             </>
           )}
@@ -2864,7 +2863,7 @@ function TranscriptPanel({
         ) : reviewMode === 'merge' ? (
           <MergeCompare
             sentences={localSentences}
-            groups={allMergeGroups}
+            groups={autoMergeGroups}
             order={speakerOrder}
             busy={merging}
             stage={resegStage}
@@ -2873,12 +2872,8 @@ function TranscriptPanel({
             onAccept={acceptMergeGroup}
             onReject={rejectMergeGroup}
             rejected={rejectedAuto}
-            picked={manualPick}
-            onPickedChange={setManualPick}
-            onMakeManual={makeManualGroup}
             onApply={() => { void applyMerges() }}
-            onClose={() => { setMergeMode(false); setManualPick(new Set()); setManualGroups([]) }}
-            onClearManual={() => { setManualGroups([]); setManualPick(new Set()) }}
+            onClose={() => { setResegOpen(false); setResegPreview(null) }}
           />
         ) : (
           <>
@@ -2948,7 +2943,7 @@ function TranscriptPanel({
                       }}
                       tail={
                         <>
-                      {!mergeMode && !coding && (
+                      {!coding && (
                         <button
                           onClick={(e) => {
                             e.stopPropagation()
@@ -2960,7 +2955,7 @@ function TranscriptPanel({
                           <EditIcon />
                         </button>
                       )}
-                      {!mergeMode && !coding && (
+                      {!coding && (
                         <button
                           onClick={(e) => { e.stopPropagation(); void handleDeleteSentence(s) }}
                           title="删除这一句"

@@ -37,6 +37,7 @@ import kb_search
 import kb_chat
 import kb_embed
 import mineru
+import healthcheck
 import preflight
 from models import APP_VERSION
 from sentence_merge import RuleMerger, merge_static
@@ -1433,6 +1434,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/models":
             self._send_json(models_state())
+            return
+        if path == "/api/diagnostics":
+            self._send_json(healthcheck.snapshot())
             return
 
         q = parse_qs(urlparse(self.path).query)
@@ -3745,6 +3749,12 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"error": f"导入失败：{e}"}, status=500)
                 return
             self._send_json({"ok": True, "message": result})
+            return
+
+        if path == "/api/diagnostics/start":
+            data = self._read_json_body() or {}
+            result = healthcheck.start(str(data.get("scope") or "active"))
+            self._send_json(result, status=202)
             return
 
         if path == "/api/preflight/start":

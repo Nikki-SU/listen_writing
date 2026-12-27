@@ -34,6 +34,27 @@ export default function SettingsPanel({
   const [embed, setEmbed] = useState<{ models: { key: string; label: string; ready: boolean }[]; max_loaded: number } | null>(null)
   const [componentError, setComponentError] = useState('')
   const [embedError, setEmbedError] = useState('')
+  const [diag, setDiag] = useState<api.DiagSnapshot | null>(null)
+  const [diagBusy, setDiagBusy] = useState('')
+
+  async function runCheck(scope: 'active' | 'all' | 'asr' | 'llm' | 'mineru' | 'embed' | 'speaker' | 'backend') {
+    setDiagBusy(scope)
+    try {
+      await api.startDiagnostics(scope)
+      setDiag(await api.fetchDiagnostics())
+    } finally {
+      setDiagBusy('')
+    }
+  }
+
+  // 后端真实检测中，前端轮询刷新每个组件的状态灯。
+  useEffect(() => {
+    if (!diag?.items.some((i) => i.status === 'checking')) return
+    const timer = window.setInterval(() => {
+      void api.fetchDiagnostics().then(setDiag).catch(() => undefined)
+    }, 700)
+    return () => window.clearInterval(timer)
+  }, [diag])
 
   const refreshComponents = () => Promise.all([
     api.kbApi.mineruStatus().then(setMineru).catch(() => undefined),
@@ -44,6 +65,7 @@ export default function SettingsPanel({
 
   useEffect(() => {
     void refreshComponents()
+    void api.fetchDiagnostics().then(setDiag).catch(() => undefined)
   }, [])
 
   // MinerU 安装、向量模型下载都是长任务：运行中每 1.5 秒刷新一次状态。
@@ -199,6 +221,68 @@ export default function SettingsPanel({
         <p style={{ margin: '8px 0 0', fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.7 }}>
           模型负责“转得快不快、改得准不准”，这里改的是后续任务要用的引擎；已有录音不会被重跑。
         </p>
+
+        <Section title="健康检测">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+            <span style={{ fontSize: 12, color: 'var(--text-muted)', flex: 1 }}>
+              真实装载并试跑一次，看到红点就知道哪个组件不可用
+            </span>
+            <button
+              onClick={() => void runCheck('all')}
+              disabled={Boolean(diagBusy)}
+              style={{
+                fontSize: 12, padding: '5px 12px', borderRadius: 4,
+                border: '1px solid var(--primary-line)', background: 'var(--primary-soft)',
+                color: 'var(--primary)', cursor: 'pointer',
+              }}
+            >
+              {diagBusy === 'all' ? '检测中…' : '一键检查全部组件'}
+            </button>
+          </div>
+          {(
+            [
+              ['asr', 'ASR 模型'],
+              ['llm', 'LLM 模型'],
+              ['mineru', 'MinerU'],
+              ['embed', 'Embedding 向量库'],
+              ['speaker', '声纹模型'],
+              ['backend', '后端服务'],
+            ] as const
+          ).map(([group, title]) => {
+            const items = (diag?.items ?? []).filter((i) => i.group === group)
+            return (
+              <div key={group} style={{ borderTop: '1px solid var(--line)', padding: '8px 0' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>{title}</span>
+                  <button
+                    onClick={() => void runCheck(group)}
+                    disabled={Boolean(diagBusy)}
+                    style={{
+                      fontSize: 11, padding: '3px 10px', borderRadius: 4,
+                      border: '1px solid var(--line-strong)', background: 'var(--surface)',
+                      color: 'var(--text-secondary)', cursor: 'pointer',
+                    }}
+                  >
+                    {diagBusy === group ? '检测中…' : '检查这一部分'}
+                  </button>
+                </div>
+                {items.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6 }}>
+                    {items.map((i) => (
+                      <div key={i.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+                        <span className={`diag-dot ${i.status}`} title={i.reason} />
+                        <span style={{ flexShrink: 0, color: 'var(--text)' }}>{i.label}</span>
+                        <span style={{ color: i.status === 'fail' ? 'var(--danger)' : 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {i.reason}{i.ms ? ` · ${i.ms}ms` : ''}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </Section>
 
         {(error || modelError) && (
           <div style={{ color: 'var(--danger)', fontSize: 13, marginTop: 12 }}>{error || modelError}</div>
