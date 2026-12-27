@@ -1,4 +1,4 @@
-import type { CSSProperties, MouseEventHandler, ReactNode, RefObject } from 'react'
+import type { CSSProperties, MouseEvent, MouseEventHandler, ReactNode, RefObject } from 'react'
 import type { Sentence } from './types'
 import SentenceRow from './SentenceRow'
 
@@ -54,7 +54,7 @@ export function TranscriptList({
   onPlayPressStart: (s: Sentence) => void
   onPlayPressEnd: (s: Sentence) => void
   onPlayPressCancel: () => void
-  onRowClick?: (s: Sentence) => void
+  onRowClick?: (s: Sentence, e?: MouseEvent<HTMLLIElement>) => void
   /** 划选回调（编码面板读取选区用） */
   onMouseUp?: MouseEventHandler<HTMLUListElement>
   /** 列表 DOM 引用（编码面板读取选区用） */
@@ -77,7 +77,7 @@ export function TranscriptList({
             sentence={s}
             id={`sentence-${s.id}`}
             active={active}
-            onClick={() => onRowClick?.(s)}
+            onClick={(e) => onRowClick?.(s, e)}
             style={rowStyle?.(s, active)}
             playButton={
               <button

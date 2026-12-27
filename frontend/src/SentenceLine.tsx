@@ -10,6 +10,7 @@ import SpeakerTag from './SpeakerTag'
 export default function SentenceLine({
   sentence,
   order,
+  leading,
   speakerOnClick,
   speakerTitle,
   speakerPending,
@@ -24,6 +25,8 @@ export default function SentenceLine({
 }: {
   sentence: Sentence
   order: string[]
+  /** 发言人标签左侧的前置元素（如批量选择的勾选框） */
+  leading?: ReactNode
   speakerOnClick?: (e: MouseEvent<HTMLButtonElement>) => void
   speakerTitle?: string
   speakerPending?: boolean
@@ -41,6 +44,7 @@ export default function SentenceLine({
   return (
     <>
       <div className="transcript-line">
+        {leading}
         <SpeakerTag speaker={sentence.speaker} order={order} onClick={speakerOnClick} title={speakerTitle} pending={speakerPending} />
         {badge}
         <span

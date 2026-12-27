@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from 'react'
+import type { CSSProperties, MouseEvent, ReactNode } from 'react'
 import type { Sentence } from './types'
 
 /** 转写与编码共用的句子行：只负责“播放键 / 时间 / 正文 / 侧栏”这一套排版。 */
@@ -21,7 +21,7 @@ export default function SentenceRow({
   id?: string
   className?: string
   style?: CSSProperties
-  onClick?: () => void
+  onClick?: (e: MouseEvent<HTMLLIElement>) => void
   playButton: ReactNode
   body: ReactNode
   gutter?: ReactNode

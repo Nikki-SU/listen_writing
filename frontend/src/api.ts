@@ -236,9 +236,31 @@ export async function importTranscript(
 /** 删除一句（无意义句子）：重排 index、提交版本。 */
 export async function deleteSentence(
   projectId: string, recordingId: string, sentenceId: string,
-): Promise<{ sentences: Sentence[]; current: string }> {
+): Promise<{ sentences: Sentence[]; redactions?: RedactionMark[]; current: string }> {
   return json(await fetch(`${BACKEND}/api/projects/${projectId}/recordings/${recordingId}/sentences/${sentenceId}`, {
     method: 'DELETE',
+  }))
+}
+
+/** 批量删除多句：后端一次删完、清理脱敏标记与建议，只提交一个版本。 */
+export async function deleteSentencesBatch(
+  projectId: string, recordingId: string, ids: string[],
+): Promise<{ sentences: Sentence[]; redactions?: RedactionMark[]; deleted_ids?: string[]; current: string }> {
+  return json(await fetch(`${BACKEND}/api/projects/${projectId}/recordings/${recordingId}/sentences/delete-batch`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids }),
+  }))
+}
+
+/** 把指定历史版本的完整快照写回正文并生成一个新版本（不篡改历史，可再次恢复/撤销）。 */
+export async function restoreVersion(
+  projectId: string, recordingId: string, version: string,
+): Promise<{ sentences: Sentence[]; redactions?: RedactionMark[]; current: string }> {
+  return json(await fetch(`${BACKEND}/api/projects/${projectId}/recordings/${recordingId}/versions/${version}/restore`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
   }))
 }
 

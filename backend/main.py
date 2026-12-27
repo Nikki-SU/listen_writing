@@ -143,6 +143,7 @@ _cancel_requested: set[str] = set()
 _stopping_since: dict[str, float] = {}  # 首次点停止的时刻，用于二次点击强制结束界面等待
 _review_notes: dict[str, dict[str, str]] = {}     # 句 id -> AI 复查断句调整说明（内存，详情接口附加给前端）
 _review_checking: dict[str, tuple[int, int]] = {} # 当前正在复查的句子下标区间 [lo, hi)
+_deleted_sentence_ids: dict[str, set[str]] = {}   # 本次进程内已被用户删掉的句子 id，防后处理落盘把删句写回
 
 # 转写线程与用户编辑都会读改写 sentences.csv：串行化，避免边出边改时互相覆盖。
 _sentence_io_lock = threading.Lock()
@@ -685,6 +686,7 @@ def _run_transcribe(
     默认是续传：保留已有句子，从最后一句结束的位置接着转。
     """
     key = f"{project_id}/{recording_id}"
+    _deleted_sentence_ids[key] = set()
     with _transcribe_lock:
         if key in _transcribing:
             return
@@ -919,6 +921,14 @@ class _CancelledStage(Exception):
     pass
 
 
+def _filter_deleted_sentences(project_id: str, recording_id: str, items: list[dict]) -> list[dict]:
+    """过滤掉本次进程内已被用户手动删掉的句子，避免后处理线程下一批写盘把删句写回。"""
+    dead = _deleted_sentence_ids.get(f"{project_id}/{recording_id}")
+    if not dead:
+        return items
+    return [s for s in items if str(s.get("id")) not in dead]
+
+
 def _run_postprocessing(
     project_id: str,
     recording_id: str,
@@ -975,6 +985,7 @@ def _run_postprocessing(
             return False
 
         # 声纹一完成立即落盘 + 写 speaker_done=True：下次续跑绝不重跑这一步
+        sentences = _filter_deleted_sentences(project_id, recording_id, sentences)
         with _sentence_io_lock:
             storage.save_sentences(project_id, recording_id, sentences)
             storage.save_transcript_md(project_id, recording_id, _sentences_to_markdown(sentences))
@@ -1000,6 +1011,7 @@ def _run_postprocessing(
 
     def _on_review_batch(current: list[dict], cursor: int, total: int, notes: dict[str, str]) -> None:
         nonlocal sentences
+        current = _filter_deleted_sentences(project_id, recording_id, current)
         sentences = current
         if notes:
             notes_map.update(notes)
@@ -1024,13 +1036,15 @@ def _run_postprocessing(
 
     try:
         if run_review and llm.runtime_available() and len(sentences) >= 4:
-            sentences = llm.review_segmentation(
+            sentences = _filter_deleted_sentences(
+                project_id, recording_id,
+                llm.review_segmentation(
                 sentences,
                 storage.get_settings().get("llm_model"),
                 should_stop=lambda: key in _cancel_requested,
                 on_batch=_on_review_batch,
                 start_index=resume_from,
-            )
+            ))
             print(f"[AI] 复查断句完成（本次从 {resume_from} 续跑）：{len(sentences)} 句", flush=True)
     except (llm.Cancelled, _CancelledStage):
         _review_checking.pop(key, None)
@@ -1051,7 +1065,7 @@ def _run_postprocessing(
         project_id, recording_id, "postprocessing", P_REVIEW_END,
         message="第 4 步 / 共 4 步：统一繁简…",
     )
-    sentences = _apply_zh_style(sentences)
+    sentences = _apply_zh_style(_filter_deleted_sentences(project_id, recording_id, sentences))
     storage.save_sentences(project_id, recording_id, sentences)
     storage.save_transcript_md(project_id, recording_id, _sentences_to_markdown(sentences))
     storage.save_version(project_id, recording_id, 0, 1, {
@@ -1130,6 +1144,7 @@ def _replace_transcript(
     做出的编辑。精转失败保留实时草稿（keep_draft_on_error），重试失败则如实报错。
     """
     key = f"{project_id}/{recording_id}"
+    _deleted_sentence_ids[key] = set()
     with _transcribe_lock:
         if key in _transcribing:
             return
@@ -3182,49 +3197,162 @@ class Handler(BaseHTTPRequestHandler):
 
     def _delete_sentence(self, project_id: str, recording_id: str, sentence_id: str):
         """删除一句无意义句子（如逐字稿里的噪声行）。重排 index、清该句脱敏标记、提交版本。"""
+        status, payload = self._delete_sentences_core(project_id, recording_id, [sentence_id])
+        self._send_json(payload, status=status)
+
+    def _delete_sentences_batch(self, project_id: str, recording_id: str):
+        """批量删除多句：一次请求删完、清理关联标记，只提交一个版本。"""
+        body = self._read_json_body() or {}
+        raw_ids = body.get("ids") or []
+        if not isinstance(raw_ids, list):
+            self._send_json({"error": "ids 必须是句子 id 数组"}, status=400)
+            return
+        ids = list(dict.fromkeys(str(x) for x in raw_ids if str(x or "").strip()))
+        status, payload = self._delete_sentences_core(project_id, recording_id, ids)
+        self._send_json(payload, status=status)
+
+    def _delete_sentences_core(self, project_id: str, recording_id: str, target_ids: list[str]):
+        """删除句子的公共实现：返回 (http_status, payload)，单句/批量共用同一套清理与版本逻辑。"""
         recording = storage.get_recording(project_id, recording_id)
         if recording is None:
-            self._send_json({"error": "recording not found"}, status=404)
-            return
+            return 404, {"error": "recording not found"}
         _tr = recording.get("transcribe") or {}
-        # done=跑完；stopped=用户中途停但已有句子。两种都能做后处理。
+        # done=跑完；stopped=用户中途停但已有句子；postprocessing=后处理中。三种都能删句。
         if _tr.get("status") not in ("done", "stopped", "postprocessing"):
-            self._send_json({"error": "转写尚未完成，暂不能删除"}, status=409)
-            return
+            return 409, {"error": "转写尚未完成，暂不能删除"}
+        if not target_ids:
+            return 400, {"error": "没有要删除的句子"}
 
+        target_set = set(target_ids)
         with _sentence_io_lock:
             sentences = storage.load_sentences(project_id, recording_id)
-            target = next((s for s in sentences if str(s.get("id")) == sentence_id), None)
-            if target is None:
-                self._send_json({"error": "sentence not found"}, status=404)
-                return
-            if len(sentences) <= 1:
-                self._send_json({"error": "至少保留一句"}, status=400)
-                return
-            before = _sentence_snapshot(target)
-            target_index = int(target.get("index", 0))
-            kept = [s for s in sentences if str(s.get("id")) != sentence_id]
+            removed = [s for s in sentences if str(s.get("id")) in target_set]
+            removed.sort(key=lambda s: int(s.get("index", 0)))
+            if not removed:
+                return 404, {"error": "sentence not found"}
+            if len(sentences) - len(removed) < 1:
+                return 400, {"error": "至少保留一句，不能全部删除"}
+            removed_ids = {str(s.get("id")) for s in removed}
+            kept = [s for s in sentences if str(s.get("id")) not in removed_ids]
             for i, s in enumerate(kept):
                 s["index"] = i
             storage.save_sentences(project_id, recording_id, kept)
             storage.save_transcript_md(project_id, recording_id, _sentences_to_markdown(kept))
             marks = [m for m in storage.get_redactions(project_id, recording_id)
-                     if m.get("sentence_id") != sentence_id]
+                     if str(m.get("sentence_id")) not in removed_ids]
             storage.save_redactions(project_id, recording_id, marks)
 
         diff = [{
-            "sentence_id": sentence_id,
-            "index": target_index,
+            "sentence_id": str(s.get("id")),
+            "index": int(s.get("index", 0)),
             "op": "delete",
-            "before": before,
+            "before": _sentence_snapshot(s),
             "after": None,
-        }]
+        } for s in removed]
+        indexes = [int(s.get("index", 0)) + 1 for s in removed]
+        if len(removed) == 1:
+            message = f"删除第 {indexes[0]} 句"
+        else:
+            shown = "、".join(str(i) for i in indexes[:5])
+            suffix = " 等" if len(indexes) > 5 else ""
+            message = f"删除 {len(removed)} 句（第 {shown}{suffix} 句）"
+
+        # 清理与这些句子关联的派生数据，不留指向已删句的脏引用
+        rkey = f"{project_id}/{recording_id}"
+        _deleted_sentence_ids.setdefault(rkey, set()).update(removed_ids)
+        notes = _load_review_notes(project_id, recording_id)
+        if notes and any(sid in notes for sid in removed_ids):
+            for sid in removed_ids:
+                notes.pop(sid, None)
+                _review_notes.get(rkey, {}).pop(sid, None)
+            storage._write_json(_review_notes_path(project_id, recording_id), notes)
+        with _ai_jobs_lock:
+            pjob = _ai_jobs.get(_ai_job_key(project_id, recording_id, "polish"))
+            if pjob and pjob.get("suggestions"):
+                pjob["suggestions"] = [
+                    sug for sug in pjob["suggestions"]
+                    if str(sug.get("sentence_id")) not in removed_ids
+                ]
+            if pjob and isinstance(pjob.get("decided"), set):
+                pjob["decided"].update(removed_ids)
+
         nick = storage.get_settings()["identity"]["nick"]
         version = storage.commit_version(
             project_id, recording_id, kept, diff,
-            message=f"删除第 {target_index + 1} 句", author_nick=nick, redactions=marks,
+            message=message, author_nick=nick, redactions=marks,
         )
-        self._send_json({"sentences": kept, "version": version, "current": version["version"]})
+        return 200, {
+            "sentences": kept,
+            "redactions": marks,
+            "deleted_ids": sorted(removed_ids),
+            "version": version,
+            "current": version["version"],
+        }
+
+    def _restore_version(self, project_id: str, recording_id: str, stage: str, seq: str):
+        """把指定历史版本的完整句子与脱敏快照写回正文，并提交一个新版本（可再次撤销，不篡改历史）。"""
+        recording = storage.get_recording(project_id, recording_id)
+        if recording is None:
+            self._send_json({"error": "recording not found"}, status=404)
+            return
+        target_ver = storage.get_version(project_id, recording_id, int(stage), int(seq))
+        if target_ver is None:
+            self._send_json({"error": "version not found"}, status=404)
+            return
+        snap = target_ver.get("sentences")
+        if not isinstance(snap, list) or not snap or not all(isinstance(x, dict) and x.get("id") for x in snap):
+            self._send_json(
+                {"error": "该历史版本没有完整句子快照，无法直接恢复；可用「导出此版」查看。"},
+                status=400,
+            )
+            return
+
+        restored = [dict(s, index=i) for i, s in enumerate(snap)]
+        restored_ids = {str(s.get("id")) for s in restored}
+        with _sentence_io_lock:
+            current_list = storage.load_sentences(project_id, recording_id)
+            current_by_id = {str(s.get("id")): s for s in current_list}
+            marks = target_ver.get("redactions")
+            if not isinstance(marks, list):
+                marks = storage.get_redactions(project_id, recording_id)
+            marks = [m for m in marks if str(m.get("sentence_id")) in restored_ids]
+            storage.save_sentences(project_id, recording_id, restored)
+            storage.save_transcript_md(project_id, recording_id, _sentences_to_markdown(restored))
+            storage.save_redactions(project_id, recording_id, marks)
+
+        # 对比当前与恢复快照生成可读 diff
+        diff = []
+        seen: set[str] = set()
+        for idx, s in enumerate(restored):
+            sid = str(s.get("id"))
+            seen.add(sid)
+            old = current_by_id.get(sid)
+            if old is None or old.get("text") != s.get("text") or old.get("speaker", "") != s.get("speaker", ""):
+                diff.append({
+                    "sentence_id": sid, "index": idx, "op": "restore",
+                    "before": _sentence_snapshot(old) if old else None,
+                    "after": _sentence_snapshot(s),
+                })
+        for old in current_list:
+            oid = str(old.get("id"))
+            if oid not in seen:
+                diff.append({
+                    "sentence_id": oid, "index": int(old.get("index", 0)), "op": "delete",
+                    "before": _sentence_snapshot(old), "after": None,
+                })
+
+        target_label = target_ver.get("version") or f"{stage}.{seq}"
+        nick = storage.get_settings()["identity"]["nick"]
+        version = storage.commit_version(
+            project_id, recording_id, restored, diff,
+            message=f"恢复到 v{target_label}", author_nick=nick, redactions=marks,
+        )
+        self._send_json({
+            "sentences": restored,
+            "redactions": marks,
+            "version": version,
+            "current": version["version"],
+        })
 
     def _delete_redaction(self, project_id: str, recording_id: str, mark_id: str):
         """移除一处脱敏标记；同样提交版本，保证“撤掉”也留痕。"""
@@ -4577,6 +4705,16 @@ class Handler(BaseHTTPRequestHandler):
         m = _match(path, r"^/api/projects/([^/]+)/recordings/([^/]+)/sentences/merge$")
         if m:
             self._merge_sentences(*m)
+            return
+
+        m = _match(path, r"^/api/projects/([^/]+)/recordings/([^/]+)/sentences/delete-batch$")
+        if m:
+            self._delete_sentences_batch(*m)
+            return
+
+        m = _match(path, r"^/api/projects/([^/]+)/recordings/([^/]+)/versions/(\d+)\.(\d+)/restore$")
+        if m:
+            self._restore_version(*m)
             return
 
         m = _match(path, r"^/api/projects/([^/]+)/recordings/([^/]+)/redactions/suggest$")

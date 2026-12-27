@@ -1517,6 +1517,26 @@ function TranscriptPanel({
   const [merging, setMerging] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
   const [marks, setMarks] = useState<RedactionMark[]>(detail.redactions ?? [])
+  // 批量删除选择模式：不弹确认窗，删后给内联撤销条（或去版本历史一键恢复）。
+  const [selectMode, setSelectMode] = useState(false)
+  const [pickedIds, setPickedIds] = useState<Set<string>>(new Set())
+  const [lastPickedIndex, setLastPickedIndex] = useState<number | null>(null)
+  const [batchDeleting, setBatchDeleting] = useState(false)
+  const [undoInfo, setUndoInfo] = useState<{ label: string; prevVersion: string } | null>(null)
+
+  useEffect(() => {
+    setSelectMode(false)
+    setPickedIds(new Set())
+    setLastPickedIndex(null)
+    setBatchDeleting(false)
+    setUndoInfo(null)
+  }, [recordingId])
+
+  useEffect(() => {
+    if (!undoInfo) return
+    const timer = window.setTimeout(() => setUndoInfo(null), 15000)
+    return () => window.clearTimeout(timer)
+  }, [undoInfo])
   const [redactMode, setRedactMode] = useState(false)
   const [categories, setCategories] = useState<RedactionCategory[]>([])
   const [activeCat, setActiveCat] = useState('')
@@ -1654,19 +1674,107 @@ function TranscriptPanel({
     }
   }
 
-  async function handleDeleteSentence(s: Sentence) {
-    if (!window.confirm(`删除第 ${s.index + 1} 句？此操作会生成一个新版本，可在历史里找回。`)) return
+  /**
+   * 删除一句或多句：不弹确认窗，立即从正文移除。
+   * 可逆兜底有两层：删除后正文上方的「撤销」按钮（恢复删除前快照为新版本），
+   * 以及版本历史面板里的「恢复到此版本」。音频本身从不删除。
+   */
+  async function performDelete(ids: string[]) {
+    const unique = Array.from(new Set(ids)).filter((id) => localSentences.some((s) => s.id === id))
+    if (!unique.length || batchDeleting) return
+    if (unique.length >= localSentences.length) {
+      onError('至少保留一句，不能全部删除')
+      return
+    }
     const snapshot = localSentences
-    setLocalSentences((list) => list.filter((x) => x.id !== s.id).map((x, i) => ({ ...x, index: i })))
+    const prevVersion = version
+    const idSet = new Set(unique)
+    setBatchDeleting(true)
+    setLocalSentences((list) => list.filter((x) => !idSet.has(x.id)).map((x, i) => ({ ...x, index: i })))
+    setMarks((list) => list.filter((m) => !idSet.has(m.sentence_id)))
+    setSuggestions((list) => list.filter((x) => !idSet.has(x.sentence_id)))
+    unique.forEach((id) => decidedRef.current.add(id))
+    setPickedIds(new Set())
+    setSelectMode(false)
+    setEditingId(null)
     try {
-      const res = await api.deleteSentence(projectId, recordingId, s.id)
+      const res = unique.length === 1
+        ? await api.deleteSentence(projectId, recordingId, unique[0])
+        : await api.deleteSentencesBatch(projectId, recordingId, unique)
+      setLocalSentences(res.sentences)
+      if (res.redactions) setMarks(res.redactions)
       setVersion(res.current || version)
+      setUndoInfo({
+        label: unique.length === 1 ? '已删除 1 句' : `已删除 ${unique.length} 句`,
+        prevVersion,
+      })
       onError('')
     } catch (e) {
       setLocalSentences(snapshot)
-      onError(`删除失败：${String(e)}`)
+      unique.forEach((id) => decidedRef.current.delete(id))
+      onError(`删除失败：${String(e).replace(/^Error:\s*/, '')}`)
+    } finally {
+      setBatchDeleting(false)
     }
   }
+
+  async function handleDeleteSentence(s: Sentence) {
+    await performDelete([s.id])
+  }
+
+  function toggleSentencePick(s: Sentence, shiftKey: boolean) {
+    setPickedIds((prev) => {
+      const next = new Set(prev)
+      if (shiftKey && lastPickedIndex !== null) {
+        const lo = Math.max(0, Math.min(lastPickedIndex, s.index))
+        const hi = Math.min(localSentences.length - 1, Math.max(lastPickedIndex, s.index))
+        for (let i = lo; i <= hi; i++) next.add(localSentences[i].id)
+      } else if (next.has(s.id)) {
+        next.delete(s.id)
+      } else {
+        next.add(s.id)
+      }
+      return next
+    })
+    setLastPickedIndex(s.index)
+  }
+
+  async function undoLastDelete() {
+    if (!undoInfo || !undoInfo.prevVersion || batchDeleting) return
+    const info = undoInfo
+    setBatchDeleting(true)
+    try {
+      const res = await api.restoreVersion(projectId, recordingId, info.prevVersion)
+      setLocalSentences(res.sentences)
+      if (res.redactions) setMarks(res.redactions)
+      setVersion(res.current || version)
+      setSuggestions((list) => list.filter((x) => res.sentences.some((s) => s.id === x.sentence_id)))
+      setUndoInfo(null)
+      onError('')
+    } catch (e) {
+      onError(`撤销失败：${String(e).replace(/^Error:\s*/, '')}（也可到右侧「版本历史」手动恢复）`)
+    } finally {
+      setBatchDeleting(false)
+    }
+  }
+
+  // 选择模式快捷键：Delete/Backspace 删所选（输入框内不触发），Esc 退出选择。
+  useEffect(() => {
+    if (!selectMode) return
+    function onKey(e: KeyboardEvent) {
+      const t = e.target as HTMLElement | null
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
+      if (e.key === 'Escape') {
+        setSelectMode(false)
+        setPickedIds(new Set())
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && pickedIds.size > 0) {
+        e.preventDefault()
+        void performDelete(Array.from(pickedIds))
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
 
   // AI 调用前的就绪检查：运行时缺失直接说明；模型没下载就先起后台下载任务，
   // 绝不让一个 HTTP 请求在服务端同步拉几 GB（界面看起来就是卡死）。
@@ -1868,25 +1976,7 @@ function TranscriptPanel({
    * 这样判断错了还能从版本历史里找回来，也不会动原始录音。
    */
   async function deleteSentenceById(s: Sentence) {
-    if (localSentences.length <= 1) {
-      onError('至少保留一句，不能全删')
-      return
-    }
-    const snapshot = localSentences
-    setLocalSentences((list) => list.filter((x) => x.id !== s.id).map((x, i) => ({ ...x, index: i })))
-    decidedRef.current.add(s.id)
-    setSuggestions((list) => list.filter((x) => x.sentence_id !== s.id))
-    void api.dismissPolishSuggestion(projectId, recordingId, s.id).catch(() => undefined)
-    try {
-      const res = await api.deleteSentence(projectId, recordingId, s.id)
-      setLocalSentences(res.sentences)
-      setVersion(res.current || version)
-      onError('')
-    } catch (e) {
-      setLocalSentences(snapshot)
-      decidedRef.current.delete(s.id)
-      onError(`删除失败：${String(e)}`)
-    }
+    await performDelete([s.id])
   }
 
   function dismissSuggestion(item: PolishSuggestion) {
@@ -2477,6 +2567,20 @@ function TranscriptPanel({
               >
                 发言人
               </button>
+              <button
+                className="text-tool"
+                onClick={() => {
+                  const next = !selectMode
+                  setSelectMode(next)
+                  setPickedIds(new Set())
+                  setLastPickedIndex(null)
+                  if (next) setEditingId(null)
+                }}
+                title="勾选多句一次性删除（支持 Shift 连选、Delete 键删除、Esc 退出）；删除不弹窗，可撤销"
+                style={selectMode ? { background: 'var(--danger-soft, var(--info-soft))', borderColor: 'var(--danger-line)', color: 'var(--danger)' } : undefined}
+              >
+                {selectMode ? '退出选择' : '批量删除'}
+              </button>
             </>
           )}
         </div>
@@ -2912,20 +3016,114 @@ function TranscriptPanel({
           />
         ) : (
           <>
+        {selectMode && !reviewMode && (
+          <div
+            style={{
+              display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+              padding: '8px 12px', marginBottom: 8, borderRadius: 8,
+              background: 'var(--surface-sunken)', border: '1px solid var(--line-strong)', fontSize: 12,
+            }}
+          >
+            <span style={{ fontWeight: 600 }}>已选 {pickedIds.size} 句</span>
+            <button
+              type="button"
+              onClick={() => setPickedIds(new Set(localSentences.map((s) => s.id)))}
+              style={{ fontSize: 12, padding: '2px 10px' }}
+            >
+              全选
+            </button>
+            <button
+              type="button"
+              disabled={pickedIds.size === 0}
+              onClick={() => { setPickedIds(new Set()); setLastPickedIndex(null) }}
+              style={{ fontSize: 12, padding: '2px 10px' }}
+            >
+              清空
+            </button>
+            <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>
+              点句子勾选，Shift + 点击连选一段，Delete 键删除，Esc 退出
+            </span>
+            <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
+              <button
+                type="button"
+                onClick={() => { setSelectMode(false); setPickedIds(new Set()) }}
+                style={{ fontSize: 12, padding: '3px 10px' }}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={pickedIds.size === 0 || batchDeleting || pickedIds.size >= localSentences.length}
+                title={pickedIds.size >= localSentences.length ? '至少保留一句，不能全部删除' : '直接删除所选句子（不弹确认框），删后可点「撤销」恢复'}
+                onClick={() => void performDelete(Array.from(pickedIds))}
+                style={{
+                  fontSize: 12, padding: '3px 12px', borderRadius: 6, border: '1px solid var(--danger-line)',
+                  background: pickedIds.size === 0 || batchDeleting ? 'var(--surface-sunken)' : 'var(--danger)',
+                  color: pickedIds.size === 0 || batchDeleting ? 'var(--text-muted)' : 'var(--text-on-primary, #fff)',
+                  cursor: pickedIds.size === 0 || batchDeleting ? 'not-allowed' : 'pointer',
+                }}
+              >
+                {batchDeleting ? '正在删除…' : `删除所选（${pickedIds.size}）`}
+              </button>
+            </div>
+          </div>
+        )}
+        {undoInfo && !selectMode && (
+          <div
+            style={{
+              display: 'flex', alignItems: 'center', gap: 10,
+              padding: '6px 12px', marginBottom: 8, borderRadius: 8,
+              background: 'var(--info-soft)', border: '1px solid var(--info-line)', fontSize: 12,
+            }}
+          >
+            <span>{undoInfo.label}</span>
+            <button
+              type="button"
+              disabled={batchDeleting || !undoInfo.prevVersion}
+              onClick={() => void undoLastDelete()}
+              style={{
+                fontSize: 12, padding: '1px 10px', borderRadius: 4,
+                border: '1px solid var(--primary-line)', background: 'var(--surface)',
+                color: 'var(--primary)', cursor: 'pointer', fontWeight: 600,
+              }}
+            >
+              {batchDeleting ? '处理中…' : '撤销'}
+            </button>
+            <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>也可在「版本历史」里随时恢复旧版本</span>
+            <button
+              type="button"
+              aria-label="关闭删除提示"
+              onClick={() => setUndoInfo(null)}
+              style={{ marginLeft: 'auto', border: 'none', background: 'none', cursor: 'pointer', color: 'var(--text-muted)', fontSize: 13 }}
+            >
+              ×
+            </button>
+          </div>
+        )}
 <TranscriptList
           sentences={localSentences}
           activeId={activeId}
           onPlayPressStart={player.playPressStart}
           onPlayPressEnd={player.playPressEnd}
           onPlayPressCancel={player.playPressCancel}
-          onRowClick={(s) => {
+          onRowClick={(s, e) => {
+            if (selectMode) {
+              const selectedText = window.getSelection()?.toString() || ''
+              if (selectedText.trim()) return // 正在划选文字时不误触发勾选
+              toggleSentencePick(s, Boolean(e?.shiftKey))
+              return
+            }
             setActiveId(s.id)
             coding?.selectSentence(s.id)
           }}
-          rowStyle={(_s, active) => ({
-            background: active ? 'var(--primary-soft)' : 'transparent',
-            borderLeft: active ? '3px solid var(--primary)' : '3px solid transparent',
-          })}
+          rowStyle={(s, active) => {
+            const picked = selectMode && pickedIds.has(s.id)
+            return {
+              background: picked ? 'var(--info-soft)' : active ? 'var(--primary-soft)' : 'transparent',
+              borderLeft: picked ? '3px solid var(--danger)' : active ? '3px solid var(--primary)' : '3px solid transparent',
+              cursor: selectMode ? 'pointer' : undefined,
+            }
+          }}
           renderBody={(s) => (
                   editingId === s.id ? (
                     <div className="transcript-edit" onClick={(e) => e.stopPropagation()}>
@@ -2968,6 +3166,16 @@ function TranscriptPanel({
 <SentenceLine
                       sentence={s}
                       order={speakerOrder}
+                      leading={selectMode ? (
+                        <input
+                          type="checkbox"
+                          checked={pickedIds.has(s.id)}
+                          aria-label={`选择第 ${s.index + 1} 句`}
+                          onClick={(e) => { e.preventDefault(); e.stopPropagation(); toggleSentencePick(s, e.shiftKey) }}
+                          onChange={() => undefined}
+                          style={{ width: 16, height: 16, margin: '3px 2px 0 0', flexShrink: 0, accentColor: 'var(--danger)', cursor: 'pointer' }}
+                        />
+                      ) : undefined}
                       speakerTitle={speakerStageActive ? '正在识别这句话是谁说的…' : '点一下换下一位发言人；Shift + 点击把这一整段同标签的句子一起换'}
                       speakerPending={speakerStageActive}
                       badge={
@@ -3093,6 +3301,13 @@ function TranscriptPanel({
           recordingId={recordingId}
           version={version}
           onError={onError}
+          onRestored={(list, cur, red) => {
+            setLocalSentences(list)
+            setVersion(cur)
+            if (red) setMarks(red)
+            setSuggestions((prev) => prev.filter((x) => list.some((s) => s.id === x.sentence_id)))
+            setUndoInfo(null)
+          }}
         />
       )}
     </div>
@@ -3106,14 +3321,17 @@ function VersionPanel({
   recordingId,
   version,
   onError,
+  onRestored,
 }: {
   projectId: string
   recordingId: string
   version: string
   onError: (msg: string) => void
+  onRestored?: (sentences: Sentence[], current: string, redactions?: RedactionMark[]) => void
 }) {
   const [versions, setVersions] = useState<VersionSummary[]>([])
   const [selected, setSelected] = useState<VersionDetail | null>(null)
+  const [restoring, setRestoring] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -3184,6 +3402,28 @@ function VersionPanel({
             >
               导出此版 JSON
             </button>
+            {selected.version !== version && (
+              <button
+                disabled={restoring || !selected.sentences?.length}
+                onClick={async () => {
+                  if (!onRestored || restoring) return
+                  setRestoring(true)
+                  try {
+                    const res = await api.restoreVersion(projectId, recordingId, selected.version)
+                    onRestored(res.sentences, res.current || selected.version, res.redactions)
+                    onError('')
+                  } catch (e) {
+                    onError(`恢复失败：${String(e).replace(/^Error:\s*/, '')}`)
+                  } finally {
+                    setRestoring(false)
+                  }
+                }}
+                title="把这一版的句子和脱敏标记写回当前稿，并生成一个新版本（历史版本本身不会被改动）"
+                style={{ fontSize: 11, padding: '2px 8px', color: 'var(--primary)', borderColor: 'var(--primary-line)', fontWeight: 600 }}
+              >
+                {restoring ? '恢复中…' : '恢复到此版'}
+              </button>
+            )}
           </div>
           {selected.diff.length === 0 ? (
             <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>本版本为初始稿，无文字改动。</div>

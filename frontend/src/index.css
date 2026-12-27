@@ -476,6 +476,8 @@ body {
 .text-tool {
   font-size: var(--fs-sm);
   padding: var(--sp-1) 10px;
+  white-space: nowrap;
+  flex-shrink: 0;
   border: 1px solid var(--line-strong);
   border-radius: var(--r-sm);
   background: var(--surface);
