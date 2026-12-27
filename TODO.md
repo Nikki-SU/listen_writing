@@ -5,6 +5,15 @@
 
 ## 已填的坑
 
+- [x] **「停止点不动」只修被点到的那一处**（2026-12-27，用户严厉指出）：把全项目所有停止/取消入口一次拉齐核查，发现同类缺陷并一次性修复（同时写入 `UX设计原则.md` 第十一条作为长期硬规矩）：
+  1. **知识库对话停止**（最严重）：`chatApi.askStream` 原来在 `fetch` 拿到响应头就返回句柄，导致 `send()` 的 `finally` 立即执行 `setAsking(false)`——流还在生成，按钮早就切回「发送」，用户看不到停止按钮；点 stop 只 abort 浏览器连接，后端要等下一次写 socket 失败才发现断开（LLM 首批 token 前 10–30 秒毫无感知，notice 一直「正在停止…」）。修复：`askStream` 改为同步返回 `{ abort, done }`；`send()` `await handle.done` 才结束 `asking`；`stop()` 立即 abort 并乐观显示「已停止生成」；后端 SSE `should_stop` 增加非阻塞 socket peek 检测客户端断开，0.1–0.2s 内终止 LLM worker。
+  2. **协作材料 AI 纠错/整理断句停止**：原包在 `run()` 里，而 `run()` 首行 `if (busy) return`——忙时停止被吞掉。改为不受 busy 门控直接调用 + 乐观更新「正在停止…」。
+  3. **AI 纠错/断句前端停止无反馈**：`stopPolish` / `stopResegment` 增加乐观 `stage='正在停止…'`。
+  4. **转写真实运行时点停止无反馈**：原 `_stop_transcribe` 只加 `_cancel_requested` 不改 `message`，按钮和提示都不变，进度回调还继续覆盖。现在立即写「正在停止…」，收到停止后 `on_progress`/`on_sentence` 不再覆盖停止状态；二次点击（或间隔超 8 秒再点）支持强制结束界面等待（落盘置 `stopped` 但保留取消标志让旧线程安全退出）。
+  5. **MinerU 安装停止**：
+     - 原逻辑运行中先把状态写 `cancelled` 而后台 `_install_alive` 仍为 True → 用户马上点「重新安装」被拒（假停止）。改为状态保持 `running` + message「正在停止安装…」，由安装线程退出统一写 `cancelled`；`_run` 在取消后不再换镜像源重启子进程；完成写 `done` 前检查取消标志。
+     - 前端「取消并清除进度」参数 `clearProgress` 原来根本没传给后端（「停止（保留进度）」在非运行态反把进度清了），已打通 `{clear}` 参数；孤儿 `running` 状态可复位为可续传 `interrupted`。
+
 - [x] **重启后卡在「正在加载语音模型」且点停止停不下来**（2026-12-27，用户连续反馈「重启 ASR 模型一直卡」「点停止完全停不下来」）：本机数据实测有两条录音落盘为 `status=loading, progress=0`，一条卡在 `postprocessing 70%`。三个叠加缺陷：① `_recover_interrupted_transcriptions` 只恢复 `transcribing`，漏掉 `loading` 和 `postprocessing`；② `_stop_transcribe` 发现 `_transcribing` 集合里没有该 key 就直接返回 `not_running` 不修改任何状态，前端只能一直停在假加载；③ 前端 `loading && 句子数==0` 整页只渲染死进度条「正在准备转写…」，没有任何操作按钮。修复：`storage.set_transcribe` 写入 `updated_at`；新增 `_reconcile_transcribe_state`（启动时 `force=True` 强恢复 `loading/transcribing/postprocessing` → `stopped`；详情/项目列表接口轮询时对超过 15 秒未更新或旧版无时间戳的非运行状态自动恢复为 `stopped`，保留已出句子与进度；正在运行的状态有 15s 宽限不误伤）；`_stop_transcribe` 遇到 `not running` 但状态仍标记为运行中时，主动复位为 `stopped` 并返回 `{"status":"stopped"}`。前端 loading 无句子页显示真实 message + 「停止等待」按钮；`stopped` 态 0 句时主按钮改为「重新启动转写」，有句子时提供「继续转写」+「重新转写」两个入口。
 
 - [x] **声纹识别期间进度卡在 70% 然后突跳**（2026-12-27，用户指出）：`diarize.assign_speakers` 原来无进度回调，逐句提取声纹期间进度一直停在 70%，完成后直接跳 80%。现给 `assign_speakers` 增加 `on_progress(frac, message)` 与 `should_stop()`：细分为解码音频（70%）→ 加载声纹模型（70%）→ 逐句提取声纹特征（i/N 句）→ 整段抽样估算人数 → 聚类 → 写入标签（逐步升至 80%）；首次转写映射 70–80、覆盖重转映射 ASR 0–85 + 说话人 85–97（修掉覆盖重转 ASR 打满 100% 后卡住的问题），支持整理阶段随时停止。顺带去掉聚类时重复跑两遍的整段抽样（复用结果），前端 loading 阶段显示真实 `transcribe.message`；声纹逐句向量提取改 4 线程并发（实测 2.25x 加速、向量逐位一致，消除无意义的串行慢），前端展示「已完成 i/N 句」。

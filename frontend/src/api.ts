@@ -1462,10 +1462,13 @@ export async function resumeTranscribe(
 export async function stopTranscribe(
   projectId: string,
   recordingId: string,
-): Promise<{ status: string }> {
+  force = false,
+): Promise<{ status: string; forced?: boolean }> {
   return json(
     await fetch(`${BACKEND}/api/projects/${projectId}/recordings/${recordingId}/transcribe/stop`, {
       method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ force }),
     }),
   )
 }
@@ -1689,7 +1692,9 @@ export const kbApi = {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ force }),
   })),
-  mineruCancel: () => json<MineruStatus['install']>(fetch(`${BACKEND}/api/kb/mineru/install/cancel`, { method: 'POST' })),
+  mineruCancel: (clear = false) => json<MineruStatus['install']>(fetch(`${BACKEND}/api/kb/mineru/install/cancel`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clear }),
+  })),
   embedStatus: () => json<{ models: { key: string; label: string; ready: boolean }[]; max_loaded: number; loaded: string[] }>(fetch(`${BACKEND}/api/kb/embed/status`)),
   ensureEmbed: (modelKey: string) => json<{ status: string; path?: string }>(fetch(`${BACKEND}/api/kb/embed/ensure`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model_key: modelKey }),
@@ -1714,29 +1719,30 @@ export const chatApi = {
   ask: (projectId: string, chatId: string, payload: ChatAskPayload) => json<AskResult>(fetch(`${BACKEND}/api/projects/${projectId}/chats/${chatId}/ask`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
   })),
-  /** SSE 流式问答：onEvent 逐事件回调；返回 abort 函数用于取消。 */
-  askStream: async (
+  /** SSE 流式问答：同步返回 { abort, done }。abort 立即取消并终止读取；done 在整流结束或出错时 resolve/reject。 */
+  askStream: (
     projectId: string, chatId: string, payload: ChatAskPayload,
     onEvent: (ev: StreamEvent) => void,
-  ): Promise<{ abort: () => void }> => {
+  ): { abort: () => void; done: Promise<void> } => {
     const ctrl = new AbortController()
-    const res = await fetch(`${BACKEND}/api/projects/${projectId}/chats/${chatId}/ask/stream`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload), signal: ctrl.signal,
-    })
-    if (!res.ok || !res.body) {
-      let msg = `HTTP ${res.status}`
-      try { msg = (await res.json()).error || msg } catch { /* ignore */ }
-      throw new Error(msg)
-    }
-    const reader = res.body.getReader()
-    const decoder = new TextDecoder()
-    let buf = ''
-    void (async () => {
+    let reader: ReadableStreamDefaultReader<Uint8Array> | null = null
+    const done = (async () => {
+      const res = await fetch(`${BACKEND}/api/projects/${projectId}/chats/${chatId}/ask/stream`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload), signal: ctrl.signal,
+      })
+      if (!res.ok || !res.body) {
+        let msg = `HTTP ${res.status}`
+        try { msg = (await res.json()).error || msg } catch { /* ignore */ }
+        throw new Error(msg)
+      }
+      reader = res.body.getReader()
+      const decoder = new TextDecoder()
+      let buf = ''
       try {
         while (true) {
-          const { value, done } = await reader.read()
-          if (done) break
+          const { value, done: finished } = await reader.read()
+          if (finished) break
           buf += decoder.decode(value, { stream: true })
           let idx: number
           while ((idx = buf.indexOf('\n\n')) >= 0) {
@@ -1748,10 +1754,16 @@ export const chatApi = {
           }
         }
       } catch (e) {
-        if ((e as Error).name !== 'AbortError') onEvent({ type: 'error', error: String(e) })
+        if ((e as Error).name !== 'AbortError') throw e
       }
     })()
-    return { abort: () => ctrl.abort() }
+    return {
+      abort: () => {
+        ctrl.abort()
+        try { void reader?.cancel() } catch { /* ignore */ }
+      },
+      done,
+    }
   },
 }
 

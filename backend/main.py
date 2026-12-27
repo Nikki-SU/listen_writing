@@ -140,6 +140,7 @@ _transcribing: set[str] = set()  # "project_id/recording_id"
 # 用户点了「停止」的转写：转写循环每段检查一次，看到就提前收尾。
 # 用 set 而不是 Event，是为了让转写线程和 HTTP 线程都不必持有额外对象。
 _cancel_requested: set[str] = set()
+_stopping_since: dict[str, float] = {}  # 首次点停止的时刻，用于二次点击强制结束界面等待
 
 # 转写线程与用户编辑都会读改写 sentences.csv：串行化，避免边出边改时互相覆盖。
 _sentence_io_lock = threading.Lock()
@@ -730,6 +731,8 @@ def _run_transcribe(
         started = [False]
 
         def on_progress(p: int) -> None:
+            if key in _cancel_requested:
+                return  # 已请求停止：不再用进度回调覆盖「正在停止…」提示
             if p > 0:
                 started[0] = True
             if started[0]:
@@ -784,6 +787,8 @@ def _run_transcribe(
                 )
 
         def on_sentence(seg: dict) -> None:
+            if key in _cancel_requested:
+                return  # 停止后不再往正文里追加句子、不再覆盖停止状态
             # 碎片先进合并器；只有「确定成句」的才进落盘队列。
             # 尚未成句的碎片留在 merger 里，等后续碎片或 flush 时吐出。
             newly = merger.push(seg)
@@ -971,6 +976,7 @@ def _run_transcribe(
         with _transcribe_lock:
             _transcribing.discard(key)
             _cancel_requested.discard(key)
+            _stopping_since.pop(key, None)
 
 
 def _replace_transcript(
@@ -1042,6 +1048,8 @@ def _replace_transcript(
             )
 
         def on_sentence(seg: dict) -> None:
+            if key in _cancel_requested:
+                return
             newly = merger.push(seg)
             if newly and not started[0]:
                 started[0] = True
@@ -1137,6 +1145,7 @@ def _replace_transcript(
         with _transcribe_lock:
             _transcribing.discard(key)
             _cancel_requested.discard(key)
+            _stopping_since.pop(key, None)
 
 
 def _apply_zh_style(sentences: list[dict]) -> list[dict]:
@@ -2090,15 +2099,26 @@ class Handler(BaseHTTPRequestHandler):
         })
 
     def _stop_transcribe(self, project_id: str, recording_id: str):
-        """停止正在进行的转写。已转出的句子保留，状态标成 stopped。"""
+        """停止正在进行的转写：立即给出停止反馈；支持二次强制结束界面等待。"""
+        data = self._read_json_body()
+        force = bool(isinstance(data, dict) and data.get("force"))
         key = f"{project_id}/{recording_id}"
         with _transcribe_lock:
             running = key in _transcribing
             if running:
                 _cancel_requested.add(key)
+                now = time.monotonic()
+                prev = _stopping_since.get(key)
+                if prev is None:
+                    _stopping_since[key] = now
+                else:
+                    # 已经点过一次停止，超过 8 秒还没退出（例如卡在 C++ 模型装载），第二次点直接结束界面等待
+                    if now - prev > 8:
+                        force = True
+
         if not running:
-            # 关键：后台线程已经不在跑，但 recording.json 残留 loading/transcribing/postprocessing 时，
-            # 不能把「停止」当成无效操作返回 not_running 然后什么都不改——那会让前端永远卡在加载中。
+            # 后台线程已经不在跑，但 recording.json 残留 loading/transcribing/postprocessing：
+            # 必须直接把状态复位成 stopped，不能返回 not_running 让界面永远卡在加载中。
             rec = storage.get_recording(project_id, recording_id) or {}
             tr = rec.get("transcribe") or {}
             if tr.get("status") in _ACTIVE_TRANSCRIBE_STATUSES:
@@ -2113,10 +2133,33 @@ class Handler(BaseHTTPRequestHandler):
                         "已停止（此前任务未真正运行），点「继续转写」重新启动。"
                     ),
                 )
+                with _transcribe_lock:
+                    _stopping_since.pop(key, None)
                 self._send_json({"status": "stopped"})
                 return
             self._send_json({"status": "not_running"})
             return
+
+        rec = storage.get_recording(project_id, recording_id) or {}
+        tr = rec.get("transcribe") or {}
+        keep = int(tr.get("progress") or 0)
+        if force:
+            # 强制结束界面等待：落盘置 stopped，但保留 _cancel_requested 与 _transcribing，
+            # 旧线程的 should_stop 仍为 True，退出循环后会立即 return 并清理集合，不会继续聚类或覆盖状态。
+            with _sentence_io_lock:
+                cnt = len(storage.load_sentences(project_id, recording_id))
+            storage.set_transcribe(
+                project_id, recording_id, "stopped", keep,
+                message=f"已停止转写（已转出 {cnt} 句保留）。后台正在收尾，稍候片刻即可继续或重新转写。",
+            )
+            self._send_json({"status": "stopped", "forced": True})
+            return
+
+        # 正常停止：立刻把「正在停止…」写进状态，让前端马上看到反馈，不再显示旧的「正在加载/转写中」。
+        storage.set_transcribe(
+            project_id, recording_id, tr.get("status") or "transcribing", keep,
+            message="正在停止…（当前计算返回后立即退出，已转出的句子都会保留）",
+        )
         self._send_json({"status": "stopping"})
 
     def _resume_transcribe(self, project_id: str, recording_id: str):
@@ -2136,7 +2179,7 @@ class Handler(BaseHTTPRequestHandler):
         key = f"{project_id}/{recording_id}"
         with _transcribe_lock:
             if key in _transcribing:
-                self._send_json({"error": "该录音正在转写中"}, status=409)
+                self._send_json({"error": "该录音仍在运行或正在停止，请稍候几秒再试"}, status=409)
                 return
             _cancel_requested.discard(key)
         with _sentence_io_lock:
@@ -4427,7 +4470,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(mineru.start_install(force=bool(data.get("force"))), status=202)
             return
         if path == "/api/kb/mineru/install/cancel":
-            self._send_json(mineru.cancel_install())
+            data = self._read_json_body() or {}
+            self._send_json(mineru.cancel_install(clear=bool(data.get("clear"))))
             return
         if path == "/api/kb/libraries":
             data = self._read_json_body() or {}
@@ -4889,8 +4933,31 @@ class Handler(BaseHTTPRequestHandler):
                     cancelled["v"] = True
                     return False
 
+            def client_disconnected() -> bool:
+                """非阻塞探测浏览器是否已断开（点了停止或关页面），不等下一次写失败才发现。"""
+                if cancelled["v"]:
+                    return True
+                import socket
+                try:
+                    sock = self.connection
+                    prev_to = sock.gettimeout()
+                    try:
+                        sock.setblocking(False)
+                        data = sock.recv(1, socket.MSG_PEEK)
+                        if data == b"":
+                            cancelled["v"] = True
+                    except (BlockingIOError, InterruptedError):
+                        pass
+                    except OSError:
+                        cancelled["v"] = True
+                    finally:
+                        sock.settimeout(prev_to)
+                except Exception:
+                    pass
+                return cancelled["v"]
+
             emit({"type": "sources", "citations": refs, "note": sr.get("note", ""), "context_chars": len(context)})
-            for chunk in kb_chat.stream_answer(messages, refs, model_key, should_stop=lambda: cancelled["v"]):
+            for chunk in kb_chat.stream_answer(messages, refs, model_key, should_stop=client_disconnected):
                 if cancelled["v"]:
                     break
                 if "__done__" in chunk:

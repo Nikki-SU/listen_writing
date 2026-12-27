@@ -1742,6 +1742,8 @@ function TranscriptPanel({
   }
 
   async function stopPolish() {
+    // 乐观反馈：点下去立刻告诉用户已进入停止流程，不等下一轮轮询
+    setPolishStage('正在停止…')
     try {
       await api.cancelPolishJob(projectId!, recordingId!)
     } catch (e) {
@@ -1797,6 +1799,7 @@ function TranscriptPanel({
   }
 
   async function stopResegment() {
+    setResegStage('正在停止…')
     try {
       await api.cancelResegmentJob(projectId!, recordingId!)
     } catch (e) {
@@ -2282,7 +2285,7 @@ function TranscriptPanel({
         <button
           onClick={async () => {
             try {
-              await api.stopTranscribe(projectId, recordingId)
+              await api.stopTranscribe(projectId, recordingId, true)
               onRetry()
             } catch (e) {
               onError(String(e))
@@ -2605,13 +2608,15 @@ function TranscriptPanel({
               transcribe.status === 'postprocessing') && (
               <button
                 onClick={async () => {
+                  const stopping = (transcribe.message || '').startsWith('正在停止')
                   try {
-                    await api.stopTranscribe(projectId, recordingId)
+                    await api.stopTranscribe(projectId, recordingId, stopping)
+                    onRetry()
                   } catch (e) {
                     onError(String(e))
                   }
                 }}
-                title="停止转写，已转出的句子会保留，之后可以继续"
+                title={transcribe.message?.startsWith('正在停止') ? '后台仍在收尾，点击立即强制停止' : '停止转写，已转出的句子会保留，之后可以继续'}
                 style={{
                   flexShrink: 0,
                   fontSize: 12,
@@ -2623,7 +2628,7 @@ function TranscriptPanel({
                   cursor: 'pointer',
                 }}
               >
-                停止
+                {transcribe.message?.startsWith('正在停止') ? '正在停止…（再点强制）' : '停止'}
               </button>
             )}
             {transcribe.status === 'stopped' && (

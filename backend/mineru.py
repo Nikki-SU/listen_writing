@@ -241,6 +241,9 @@ def _run(cmd: list[str], *, stage: str, progress: int, message: str,
          env: dict | None = None, log: Path = LOG_PATH) -> int:
     """跑子进程并把输出写日志；支持取消。返回退出码，不抛异常。"""
     global _install_proc
+    if _install_cancel.is_set():
+        # 已收到停止：不再换镜像源重启新子进程，直接返回非零退出安装流程。
+        return 130
     _set_state(status="running", stage=stage, progress=progress, message=message, error="")
     log.parent.mkdir(parents=True, exist_ok=True)
     with open(log, "a", encoding="utf-8", errors="replace") as fh:
@@ -443,13 +446,16 @@ def _install_worker() -> None:
         if rc != 0:
             raise RuntimeError("MinerU 已安装但导入失败，详见安装日志。")
 
+        if _install_cancel.is_set():
+            raise RuntimeError("安装已被用户停止")
         _set_state(status="done", stage="done", progress=100,
                    message="PDF 转换组件已就绪", error="",
                    finished_at=storage.now_iso())
     except Exception as e:  # noqa: BLE001 - 安装失败要给人话
         if _install_cancel.is_set():
             _set_state(status="cancelled", stage="cancelled", progress=0,
-                       message="安装已取消", error="", finished_at=storage.now_iso())
+                       message="安装已停止；已下载的部分会保留，下次可继续安装",
+                       error="", finished_at=storage.now_iso())
         else:
             _set_state(status="failed", stage="failed", progress=0,
                        message=str(e), error=str(e), finished_at=storage.now_iso())
@@ -505,10 +511,12 @@ def start_install(force: bool = False) -> dict:
         return install_info()
 
 
-def cancel_install() -> dict:
-    """停止安装；未在运行时则清除断点进度（下次从头开始）。
+def cancel_install(clear: bool = False) -> dict:
+    """停止安装（clear=False 保留断点进度）或清除进度（clear=True）。
 
-    运行中取消：保留已下载文件与 done_stages，下次仍可「继续安装」断点续传。
+    运行中点「停止」：只发取消标志并杀掉当前子进程，状态保持 running 且 message 写「正在停止…」，
+    等安装线程真正退出（finally 置 _install_alive=False）后统一写成 cancelled/interrupted。
+    绝不提前写成「已停止」而后台线程还活着，否则用户立刻点「重新安装」会被拒绝，看起来像假停止。
     """
     running = _install_alive and install_info()["running"]
     _install_cancel.set()
@@ -518,15 +526,21 @@ def cancel_install() -> dict:
             proc.terminate()
         except OSError:
             pass
-    if running:
-        _set_state(status="cancelled", stage="cancelled", progress=0,
-                   message="安装已停止；已下载的部分会保留，下次可继续安装",
+    if running and not clear:
+        _set_state(message="正在停止安装…")
+    elif not running and not clear:
+        # 状态卡在 running 但线程已不存在（孤儿残留）：直接复位为可续传的 interrupted。
+        (MODELS_DIR / MODELS_MARKER).unlink(missing_ok=True)
+        _set_state(status="interrupted", message="安装已停止（可继续安装）",
                    error="", finished_at=storage.now_iso())
+        _install_cancel.clear()
     else:
         (MODELS_DIR / MODELS_MARKER).unlink(missing_ok=True)
         _set_state(status="not_installed", stage="", progress=0, done_stages=[],
                    message="已清除安装进度，下次启动不再自动安装；可在设置页手动安装",
                    error="", auto_install=False, finished_at=storage.now_iso())
+        if not _install_alive:
+            _install_cancel.clear()
     return install_info()
 
 

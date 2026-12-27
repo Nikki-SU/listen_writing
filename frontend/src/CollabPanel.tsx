@@ -1585,7 +1585,13 @@ export default function CollabPanel({
                     applyLabel="应用到本地分支（提交走 PR）"
                     onApply={() => { void applyMaterialResegment() }}
                     onClose={() => { setResegOpen(false) }}
-                    onStop={() => { void run(async () => { setResegJob(await api.cancelMaterialResegmentJob(selected.id, materialView.material.id)) }) }}
+                    onStop={() => {
+                      // 停止不能受 busy 门控：任何时刻都必须能点停
+                      setResegJob((prev: any) => (prev ? { ...prev, message: '正在停止…' } : prev))
+                      void api.cancelMaterialResegmentJob(selected.id, materialView.material.id)
+                        .then((j) => setResegJob(j))
+                        .catch((e) => setError(errText(e)))
+                    }}
                   />
                   ) : aiOpen && aiJob ? (
 <PolishCompare
@@ -1604,7 +1610,12 @@ export default function CollabPanel({
                       setLocalEdits((prev) => ({ ...prev, [s.id]: text }))
                     }}
                     onClose={() => setAiOpen(false)}
-                    onStop={() => { void run(async () => { setAiJob(await api.cancelMaterialPolishJob(selected.id, materialView.material.id)) }) }}
+                    onStop={() => {
+                      setAiJob((prev: any) => (prev ? { ...prev, message: '正在停止…' } : prev))
+                      void api.cancelMaterialPolishJob(selected.id, materialView.material.id)
+                        .then((j) => setAiJob(j))
+                        .catch((e) => setError(errText(e)))
+                    }}
                   />
                   ) : (
 <TranscriptList

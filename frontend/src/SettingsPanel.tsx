@@ -164,7 +164,7 @@ export default function SettingsPanel({
 
   function cancelMineru(clearProgress: boolean) {
     if (clearProgress && !window.confirm('清除已完成的安装进度？已下载的包会保留，但步骤会从头开始。')) return
-    void api.kbApi.mineruCancel().then(() => refreshComponents())
+    void api.kbApi.mineruCancel(clearProgress).then(() => refreshComponents())
       .catch((e) => setComponentError(String(e)))
   }
 

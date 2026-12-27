@@ -59,6 +59,7 @@ export default function KnowledgePage({
   const [streamDraft, setStreamDraft] = useState('')
   const [streamRefs, setStreamRefs] = useState<MaterialChatContext | null>(null)
   const abortRef = useRef<{ abort: () => void } | null>(null)
+  const userStoppedFlag = useRef(false)
   const [embedStatus, setEmbedStatus] = useState<{ models: { key: string; label: string; ready: boolean }[]; max_loaded: number } | null>(null)
   const [embedError, setEmbedError] = useState('')
   const [mineru, setMineru] = useState<MineruStatus | null>(null)
@@ -185,6 +186,7 @@ export default function KnowledgePage({
     if (!projectId || !activeChat || !input.trim() || asking) return
     const question = input.trim()
     setInput('')
+    userStoppedFlag.current = false
     setAsking(true)
     setStreamDraft('')
     const userMsg: ChatMessage = { role: 'user', text: question }
@@ -198,7 +200,7 @@ export default function KnowledgePage({
         sentence_id: streamRefs?.sentences?.[0]?.sentence_id,
         material_version: materialVersion || undefined,
       }] : []
-      const handle = await chatApi.askStream(projectId, activeChat.id, {
+      const handle = chatApi.askStream(projectId, activeChat.id, {
         question,
         history: activeChat.messages.slice(-12),
         material_snippets: snippets,
@@ -225,9 +227,13 @@ export default function KnowledgePage({
         else if (ev.type === 'error') { setNotice(`回答失败：${ev.error}`) }
       })
       abortRef.current = handle
+      await handle.done
+      if (!userStoppedFlag.current) setNotice((prev) => (prev === '正在停止…' ? '已停止生成' : prev))
     } catch (e) {
-      setNotice(`回答失败：${String(e).replace(/^Error:\s*/, '')}`)
-      setActiveChat((prev) => prev ? { ...prev, messages: prev.messages.slice(0, -1) } : prev)
+      if (!userStoppedFlag.current) {
+        setNotice(`回答失败：${String(e).replace(/^Error:\s*/, '')}`)
+        setActiveChat((prev) => prev ? { ...prev, messages: prev.messages.slice(0, -1) } : prev)
+      }
     } finally {
       abortRef.current = null
       setAsking(false)
@@ -236,9 +242,12 @@ export default function KnowledgePage({
   }
 
   function stop() {
+    userStoppedFlag.current = true
     abortRef.current?.abort()
     abortRef.current = null
-    setNotice('正在停止…')
+    setAsking(false)
+    setStreamDraft('')
+    setNotice('已停止生成')
   }
 
   const card: React.CSSProperties = { border: '1px solid var(--line)', borderRadius: 12, background: 'var(--surface)', padding: 14, boxSizing: 'border-box' }
