@@ -263,7 +263,7 @@ def set_transcribe(
     """写转写状态。`message` 是给用户看的阶段说明（加载模型 / 解码 / 已出 N 句）。"""
     update_recording(
         project_id, recording_id,
-        transcribe={"status": status, "progress": progress, "error": error, "message": message},
+        transcribe={"status": status, "progress": progress, "error": error, "message": message, "updated_at": now_iso()},
     )
 
 

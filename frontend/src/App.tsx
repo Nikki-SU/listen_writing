@@ -2269,7 +2269,7 @@ function TranscriptPanel({
     return (
       <div style={{ marginTop: 40, textAlign: 'center' }}>
         <div style={{ fontSize: 14, color: 'var(--text-secondary)', marginBottom: 12 }}>
-          正在准备转写…
+          {transcribe.message || '正在准备转写…'}
         </div>
         <div style={{ width: '60%', margin: '0 auto', height: 8, background: 'var(--surface-sunken)', borderRadius: 4 }}>
           <div
@@ -2277,8 +2277,21 @@ function TranscriptPanel({
           />
         </div>
         <p style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 12 }}>
-          首次使用需要先加载语音模型（约几十秒），加载完会立刻开始出句子。
+          首次使用需要先加载语音模型（约几十秒），加载完会立刻开始出句子。若长时间无进展，可点下方「停止等待」后手动重新启动。
         </p>
+        <button
+          onClick={async () => {
+            try {
+              await api.stopTranscribe(projectId, recordingId)
+              onRetry()
+            } catch (e) {
+              onError(String(e))
+            }
+          }}
+          style={{ fontSize: 12, padding: '5px 14px', marginTop: 4 }}
+        >
+          停止等待
+        </button>
       </div>
     )
   }
@@ -2574,7 +2587,7 @@ function TranscriptPanel({
           >
             <span style={{ flex: 1 }}>
               {transcribe.status === 'loading'
-                ? '正在加载语音模型，加载完会立刻开始出句子'
+                ? `${transcribe.message || '正在加载语音模型'}，加载完会立刻开始出句子`
                 : transcribe.status === 'stopped'
                   ? `已停止 · 已出 ${localSentences.length} 句，可从断点继续`
                   : transcribe.status === 'postprocessing'
@@ -2614,6 +2627,7 @@ function TranscriptPanel({
               </button>
             )}
             {transcribe.status === 'stopped' && (
+              <>
               <button
                 onClick={async () => {
                   try {
@@ -2626,7 +2640,7 @@ function TranscriptPanel({
                     onError(`继续转写失败：${String(e)}`)
                   }
                 }}
-                title="从上次停下的位置继续，已转出的句子不会重复"
+                title="从上次停下的位置继续，已转出的句子不会重复；若还没有句子则从头开始"
                 style={{
                   flexShrink: 0,
                   fontSize: 12,
@@ -2638,8 +2652,18 @@ function TranscriptPanel({
                   cursor: 'pointer',
                 }}
               >
-                继续转写
+                {localSentences.length > 0 ? '继续转写' : '重新启动转写'}
               </button>
+              {localSentences.length > 0 && (
+                <button
+                  onClick={() => void retryTranscribeNow()}
+                  title="从头重新转写，覆盖当前结果（旧稿保留在版本历史）"
+                  style={{ flexShrink: 0, fontSize: 12, padding: '3px 12px' }}
+                >
+                  重新转写
+                </button>
+              )}
+              </>
             )}
           </div>
         )}

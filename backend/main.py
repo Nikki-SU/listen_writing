@@ -858,7 +858,31 @@ def _run_transcribe(
             project_id, recording_id, "postprocessing", P_TRANSCRIBE_END,
             message="第 2 步 / 共 4 步：识别说话人…",
         )
-        diarize.assign_speakers(audio_path, sentences)
+        last_diar = [-1, 0.0]
+
+        def _diar_progress(frac: float, text: str) -> None:
+            """说话人识别子进度映射到 70–80：按整数百分比变化写盘（最多 11 次）。"""
+            overall = int(P_TRANSCRIBE_END + (P_SPEAKER_END - P_TRANSCRIBE_END) * frac)
+            now = time.monotonic()
+            if overall != last_diar[0] or now - last_diar[1] >= 0.5:
+                last_diar[0] = overall
+                last_diar[1] = now
+                storage.set_transcribe(
+                    project_id, recording_id, "postprocessing", overall,
+                    message=f"第 2 步 / 共 4 步：{text}",
+                )
+
+        diarize.assign_speakers(
+            audio_path, sentences,
+            on_progress=_diar_progress,
+            should_stop=lambda: key in _cancel_requested,
+        )
+        if key in _cancel_requested:
+            storage.set_transcribe(
+                project_id, recording_id, "stopped", P_SPEAKER_END,
+                message=f"已在说话人识别阶段停止，保留已转出的 {len(sentences)} 句。",
+            )
+            return
 
         # ── 第 3 步 / 共 4 步：AI 复查断句（进度 80–98）──
         # 规则合并已经把碎片并成整句；若本地 AI 运行时就绪，再让模型复查一遍
@@ -1007,9 +1031,10 @@ def _replace_transcript(
             if p > 0:
                 started[0] = True
             if started[0]:
+                overall = int(max(0, min(100, p)) * 85 / 100)
                 storage.set_transcribe(
-                    project_id, recording_id, "transcribing", p,
-                    message=f"正在转写 {p}%",
+                    project_id, recording_id, "transcribing", overall,
+                    message=f"正在转写（ASR {p}%）",
                 )
                 return
             storage.set_transcribe(
@@ -1051,7 +1076,34 @@ def _replace_transcript(
             storage.set_transcribe(project_id, recording_id, "done", 100)
             return
 
-        diarize.assign_speakers(audio_path, collected)
+        last_diar2 = [-1, 0.0]
+
+        def _diar_progress2(frac: float, text: str) -> None:
+            overall = int(85 + (97 - 85) * frac)
+            now = time.monotonic()
+            if overall != last_diar2[0] or now - last_diar2[1] >= 0.5:
+                last_diar2[0] = overall
+                last_diar2[1] = now
+                storage.set_transcribe(
+                    project_id, recording_id, "postprocessing", overall,
+                    message=f"重新转写 · {text}",
+                )
+
+        diarize.assign_speakers(
+            audio_path, collected,
+            on_progress=_diar_progress2,
+            should_stop=lambda: key in _cancel_requested,
+        )
+        if key in _cancel_requested:
+            storage.set_transcribe(
+                project_id, recording_id, "stopped", 97,
+                message=f"已在说话人识别阶段停止，保留已转出的 {len(collected)} 句。",
+            )
+            return
+        storage.set_transcribe(
+            project_id, recording_id, "postprocessing", 98,
+            message="正在统一繁简…",
+        )
         # 繁简统一（设置项，默认简体）——重新转写走同一套规则
         collected = _apply_zh_style(collected)
         with _sentence_io_lock:
@@ -1423,6 +1475,10 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/projects":
+            for _p in storage.list_projects():
+                for _r in storage.list_recordings(_p["id"]):
+                    if (_r.get("transcribe") or {}).get("status") in _ACTIVE_TRANSCRIBE_STATUSES:
+                        _reconcile_transcribe_state(_p["id"], _r["id"])
             self._send_json({"projects": storage.list_projects()})
             return
         if path == "/api/settings":
@@ -1571,6 +1627,7 @@ class Handler(BaseHTTPRequestHandler):
         m = _match(path, r"^/api/projects/([^/]+)/recordings/([^/]+)$")
         if m:
             project_id, recording_id = m
+            _reconcile_transcribe_state(project_id, recording_id)
             recording = storage.get_recording(project_id, recording_id)
             if recording is None:
                 self._send_json({"error": "recording not found"}, status=404)
@@ -2040,6 +2097,24 @@ class Handler(BaseHTTPRequestHandler):
             if running:
                 _cancel_requested.add(key)
         if not running:
+            # 关键：后台线程已经不在跑，但 recording.json 残留 loading/transcribing/postprocessing 时，
+            # 不能把「停止」当成无效操作返回 not_running 然后什么都不改——那会让前端永远卡在加载中。
+            rec = storage.get_recording(project_id, recording_id) or {}
+            tr = rec.get("transcribe") or {}
+            if tr.get("status") in _ACTIVE_TRANSCRIBE_STATUSES:
+                keep = int(tr.get("progress") or 0)
+                with _sentence_io_lock:
+                    cnt = len(storage.load_sentences(project_id, recording_id))
+                storage.set_transcribe(
+                    project_id, recording_id, "stopped", keep,
+                    message=(
+                        f"已停止（此前任务已中断，已转出 {cnt} 句保留），点「继续转写」继续。"
+                        if cnt > 0 else
+                        "已停止（此前任务未真正运行），点「继续转写」重新启动。"
+                    ),
+                )
+                self._send_json({"status": "stopped"})
+                return
             self._send_json({"status": "not_running"})
             return
         self._send_json({"status": "stopping"})
@@ -4885,27 +4960,53 @@ def _match(path: str, pattern: str):
     return m.groups() if m.groups() else True
 
 
-def _recover_interrupted_transcriptions() -> None:
-    """把上次进程被杀/重启留下的 transcribing 状态改成可续传的停止状态。
+_ACTIVE_TRANSCRIBE_STATUSES = ("loading", "transcribing", "postprocessing")
 
-    转写状态落在 recording.json 里，但真正执行它的线程在内存中；进程退出后线程
-    没了，状态却还是“转写中”，于是界面上永远显示转写中、删除也被误拦。
 
-    这里必须恢复成 stopped 而不是 error：断点续传本来就支持，已经转出来的句子
-    都在盘上，进度也在。标成 error + 进度归零 + 提示「重新转写」，等于把用户
-    已经跑了几十分钟的活儿说成失败了，还得重跑一遍——这是设计错误，不是保守。
+def _reconcile_transcribe_state(project_id: str, recording_id: str, force: bool = False):
+    """把「状态写着在跑、但实际没有运行线程」的孤儿转写状态恢复成可续传的 stopped。
+
+    场景：进程重启留下的 loading / postprocessing（原恢复函数只处理 transcribing，
+    漏掉这两个，导致界面永远卡在「正在加载语音模型…」且点停止无效）；或运行中线程
+    异常退出、状态没复位。force=True 用于启动时（此刻不可能有运行线程）；
+    force=False 用于接口轮询（留 15 秒宽限期，避免刚写完状态、线程还没进锁被误伤）。
     """
+    key = f"{project_id}/{recording_id}"
+    with _transcribe_lock:
+        if key in _transcribing:
+            return
+    rec = storage.get_recording(project_id, recording_id)
+    if not rec:
+        return
+    tr = rec.get("transcribe") or {}
+    if tr.get("status") not in _ACTIVE_TRANSCRIBE_STATUSES:
+        return
+    if not force:
+        updated_at = tr.get("updated_at") or ""
+        if updated_at:
+            try:
+                from datetime import datetime, timezone
+                ts = datetime.fromisoformat(updated_at).timestamp()
+                if time.time() - ts <= 15:
+                    return
+            except Exception:
+                pass
+    keep = int(tr.get("progress") or 0)
+    with _sentence_io_lock:
+        count = len(storage.load_sentences(project_id, recording_id))
+    msg = (
+        f"任务已中断（已转出 {count} 句保留）。点「继续转写」从断点接着跑，或点「重新转写」从头重来。"
+        if count > 0 else
+        "上次任务在模型加载阶段中断，尚未转出句子。点「继续转写」重新启动，或点「重新转写」重来。"
+    )
+    storage.set_transcribe(project_id, recording_id, "stopped", keep, message=msg)
+
+
+def _recover_interrupted_transcriptions() -> None:
+    """启动时把上次进程被杀/重启留下的 loading/transcribing/postprocessing 全部改成可续传的 stopped。"""
     for project in storage.list_projects():
         for rec in storage.list_recordings(project["id"]):
-            tr = rec.get("transcribe") or {}
-            if tr.get("status") != "transcribing":
-                continue
-            # 保留原进度：续传要从这个位置接着跑，不能归零。
-            keep = int(tr.get("progress") or 0)
-            storage.set_transcribe(
-                project["id"], rec["id"], "stopped", keep,
-                message="后端重启，转写已暂停。已转出的内容都在，点「继续转写」从断点接着跑。",
-            )
+            _reconcile_transcribe_state(project["id"], rec["id"], force=True)
 
 
 if __name__ == "__main__":

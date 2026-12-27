@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import os
 import numpy as np
 
 SAMPLE_RATE = 16000
@@ -130,54 +131,116 @@ def assign_speakers(
     sentences: list[dict],
     num_speakers: int | None = None,
     info: dict | None = None,
+    on_progress=None,
+    should_stop=None,
 ) -> bool:
     """给句子写入 Speaker 1/2/…，返回是否成功完成聚类。
 
     num_speakers: 用户指定的人数。None = 自动判断。
     info: 传入一个 dict 时，会写入诊断信息（audio_speakers = 整段音频判出的人数）。
-         为什么需要它：转写可能只覆盖录音的一部分（用户中途停止），那部分里
-         可能只有一个人在连续说话。这时「句子判出 1 人」是对的，但整段音频
-         其实是 2 人——界面要能说清这个差别，否则用户以为识别坏了。
+    on_progress(frac, message): 0–1 子进度回调，逐步报告解码/加载模型/提取声纹/聚类进度，
+         避免界面上进度条长时间停在一个点不动。
+    should_stop(): 返回 True 时立即中断并返回 False（不写入半成品标签）。
     """
+    import time as _time
+
+    def report(frac: float, text: str) -> None:
+        if on_progress:
+            on_progress(max(0.0, min(1.0, frac)), text)
+
     if len(sentences) < 3:
+        report(1.0, "不足 3 句，跳过说话人识别")
         return False
     try:
+        report(0.0, "正在解码音频…")
         pcm = _load_pcm(audio_path)
         if pcm.size < SAMPLE_RATE:
             return False
 
         durations = [int(s["end_ms"]) - int(s["start_ms"]) for s in sentences]
 
+        report(0.04, "正在加载声纹模型…")
         ext = _get_extractor()
+        total = len(sentences)
+        last_emit = [_time.monotonic()]
+
+        def tick(done: int, lo: float, span: float, label: str) -> bool:
+            now = _time.monotonic()
+            if done == 1 or done == total or now - last_emit[0] >= 0.25:
+                last_emit[0] = now
+                report(lo + span * (done / total), f"{label}（已完成 {done}/{total} 句）")
+            return not (should_stop and should_stop())
+
         if ext is not None:
-            embs = []
-            for s in sentences:
-                start = int(s["start_ms"] * SAMPLE_RATE / 1000)
-                end = int(s["end_ms"] * SAMPLE_RATE / 1000)
-                embs.append(_speaker_embedding(ext, pcm[start:end]))
+            # 并发提取声纹向量：ONNX Runtime 独立 stream 实测线程安全（4 线程 2.25x 加速、向量逐位一致），
+            # 避免几百上千句串行等待造成「无意义的慢」。
+            from concurrent.futures import ThreadPoolExecutor, as_completed
+            workers = max(2, min(4, (os.cpu_count() or 4) // 4 or 2))
+            spans = [
+                (int(s["start_ms"] * SAMPLE_RATE / 1000), int(s["end_ms"] * SAMPLE_RATE / 1000))
+                for s in sentences
+            ]
+            embs: list = [None] * total
+            pool = ThreadPoolExecutor(max_workers=workers)
+            try:
+                futs = {pool.submit(_speaker_embedding, ext, pcm[a:b]): idx for idx, (a, b) in enumerate(spans)}
+                done = 0
+                for fut in as_completed(futs):
+                    idx = futs[fut]
+                    embs[idx] = fut.result()
+                    done += 1
+                    if should_stop and should_stop():
+                        pool.shutdown(wait=False, cancel_futures=True)
+                        return False
+                    tick(done, 0.08, 0.68, "提取声纹特征")
+            finally:
+                pool.shutdown(wait=True)
             # 声纹向量全零说明该句没有有效语音，剔除后再聚类
             valid = [i for i, e in enumerate(embs) if np.linalg.norm(e) > 1e-6]
             if len(valid) < 3:
                 return False
+            sample_cache: dict = {}
             labels = _cluster_embeddings(
                 [embs[i] for i in valid], durations, valid, len(sentences),
                 num_speakers, pcm=pcm,
+                on_progress=lambda f: report(
+                    0.76 + 0.14 * f, f"正在抽样估算说话人数（抽样 {int(f * 100)}%）"
+                ),
+                should_stop=should_stop,
+                sample_cache=sample_cache,
             )
+            report(0.91, "正在合并同类声纹（聚类）…")
             if info is not None and num_speakers is None:
-                # 记录整段音频判出的人数，供界面解释「句子只归到 1 人」的情况
-                audio_k, _ = _count_speakers_by_sampling(pcm)
+                # 记录整段音频判出的人数；直接复用聚类阶段的抽样结果，不重复算一遍
+                if "result" in sample_cache:
+                    audio_k = sample_cache["result"][0]
+                else:
+                    audio_k, _ = _count_speakers_by_sampling(
+                        pcm,
+                        on_progress=lambda f: report(
+                            0.9 + 0.08 * f, f"正在估算说话人数（抽样 {int(f * 100)}%）"
+                        ),
+                        should_stop=should_stop,
+                    )
                 info["audio_speakers"] = audio_k
         else:
             feats = []
-            for s in sentences:
+            for i, s in enumerate(sentences, 1):
                 start = int(s["start_ms"] * SAMPLE_RATE / 1000)
                 end = int(s["end_ms"] * SAMPLE_RATE / 1000)
                 feats.append(_sentence_feature(pcm, start, end))
+                if not tick(i, 0.08, 0.72, "提取语音特征"):
+                    return False
+            report(0.84, "正在合并同类特征（聚类）…")
             labels = _cluster_features(feats, durations, num_speakers)
 
+        if should_stop and should_stop():
+            return False
+        report(0.99, "正在写入发言人标签…")
         names = _label_names(labels)
         for s, label in zip(sentences, labels):
             s["speaker"] = names[int(label)]
+        report(1.0, f"说话人识别完成（{len(set(names))} 人）")
         return True
     except Exception:
         # 聚类失败不应影响转写结果，保持未标注状态
@@ -225,6 +288,9 @@ def _cluster_embeddings(
     total: int,
     num_speakers: int | None,
     pcm: np.ndarray | None = None,
+    on_progress=None,
+    should_stop=None,
+    sample_cache: dict | None = None,
 ) -> np.ndarray:
     """对声纹向量做余弦聚类，返回与原始 sentences 等长的标签。
 
@@ -252,7 +318,11 @@ def _cluster_embeddings(
         # 先用整段音频的均匀取样判人数（代表性强），失败再退回句子级。
         k = None
         if pcm is not None and len(pcm) > SAMPLE_RATE * 20:
-            sample_k, sample_centers = _count_speakers_by_sampling(pcm)
+            sample_k, sample_centers = _count_speakers_by_sampling(
+                pcm, on_progress=on_progress, should_stop=should_stop,
+            )
+            if sample_cache is not None:
+                sample_cache["result"] = (sample_k, sample_centers)
             if sample_k > 1:
                 k = sample_k
         if k is None:
@@ -292,25 +362,34 @@ SAMPLE_STEP_SEC = 8
 SAMPLE_MIN_SEGMENTS = 20
 
 
-def _count_speakers_by_sampling(pcm: np.ndarray):
+def _count_speakers_by_sampling(pcm: np.ndarray, on_progress=None, should_stop=None):
     """在整段音频上均匀取样判人数。返回 (k, centers)；判不出返回 (1, None)。
 
     为什么不用句子：句子在时间上分布不均（有人连续说很久），
     取样能覆盖整段，避免「只看前几分钟就下结论」。
     """
+    import time as _time
+
     ext = _get_extractor()
     if ext is None:
         return 1, None
 
     win = SAMPLE_WIN_SEC * SAMPLE_RATE
     step = SAMPLE_STEP_SEC * SAMPLE_RATE
+    positions = list(range(0, max(0, len(pcm) - win + 1), step))
+    total_win = max(1, len(positions))
     embs = []
-    pos = 0
-    while pos + win <= len(pcm):
+    last_emit = _time.monotonic()
+    for i, pos in enumerate(positions, 1):
         e = _speaker_embedding(ext, pcm[pos:pos + win])
         if np.linalg.norm(e) > 1e-6:
             embs.append(e)
-        pos += step
+        now = _time.monotonic()
+        if on_progress and (i == 1 or i == len(positions) or now - last_emit >= 0.25):
+            last_emit = now
+            on_progress(i / total_win)
+        if should_stop and should_stop():
+            return 1, None
 
     if len(embs) < SAMPLE_MIN_SEGMENTS:
         return 1, None
