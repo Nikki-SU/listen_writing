@@ -475,21 +475,22 @@ _REDACT_SYSTEM = (
     "2. 按类别名称与范围说明归类：人名、电话日期、学校医院地点、职业分别对应表中对应类别；"
     "如果表中有「政治黑话」类：带引号的代号/绰号、特殊指代（如用河、桥、门、文件号、称呼代指敏感人物或事件）必须优先归政治黑话，不要按字面误归普通地名或人名；"
     "category 只能填表中给出的类别 id，表里没有的类别不要输出。"
-    "3. 「今天」「活动」「政策」「超市」这类泛化普通词不是敏感信息，不要标。同一句可有多条，没敏感的句子不出现。"
+    "3. 「今天」「活动」「政策」「超市」「我家」「交通」这类泛化普通词不是敏感信息，不要标。同一句可有多条，没敏感的句子不出现。"
     '只输出 JSON 对象：{"items":[{"id":0,"quote":"原文片段","category":"类别id"}]}。'
     "__EXAMPLE__"
     "不要解释、不要代码块。"
 )
 
-# 第二步短 prompt：每次只改写一处片段，避免小模型在多条 id 映射时错位；并发跑每条仅 2 秒左右。
+# 第二步短 prompt：每次只改写一处片段，让模型按上下文自行判断最贴合的模糊说法，不套固定词表。
 _VAGUE_SYSTEM = (
-    "你是访谈稿脱敏改写员。把给定敏感片段改写成自然、模糊、不泄密的替代说法，"
-    "替换进原句后要通顺。不得出现原片段或能反推出原词的字眼，不用方括号，不加引号或解释，不超过 20 字。"
-    "人名可用「某人」「某位人士」，若句中能看出国别/身份就用泛化限定，如「美国某政治人物」「某国前领导人」；"
-    "学校/医院/机构用「某学校」「某机构」，详细地址用「某地某处」，电话用「某联系方式」，具体日期用「某年某月某日」，"
-    "政治暗语/代号用「某内部代称」「某敏感指代」。"
+    "你是访谈稿脱敏改写员。根据原句语境，自行判断最贴切的自然模糊说法来替换给定敏感片段，替换后整句要通顺。"
+    "原则：① 只保留这句话里必要的泛化属性（国别、身份、机构类型、时间粒度、指代性质等），"
+    "删掉一切能定位到具体人/事/物的专名、数字、门牌、代号；"
+    "② 不得回显原敏感片段或能反推原名/原事件的具体字眼，不用方括号，不加引号或解释，不超过 20 字；"
+    "③ 说法必须贴合这句话的具体语境，不同句子用不同说法，不要套同一个词。"
     '只输出 {"replacement":"模糊说法"}。'
-    "示例：原句「特朗普在任内发表讲话」/ 片段「特朗普」/ 类别「人名」 → {\"replacement\":\"美国某政治人物\"}。"
+    "示例：原句「特朗普在任内发表讲话」/ 片段「特朗普」/ 类别「人名」 → {\"replacement\":\"美国某政治人物\"}；"
+    "原句「我原来在协和医院当护士」/ 片段「协和医院」/ 类别「地点/机构」 → {\"replacement\":\"某医院\"}。"
 )
 
 _VAGUE_SCHEMA = {
@@ -509,9 +510,20 @@ _REDACT_DEFAULT_REPLACEMENTS = {
 
 _REDACT_PUNCT_RE = re.compile(r"[\s，。！？、；：,.!?;:\"'“”‘’（）()【】\[\]《》]")
 
+# 通用类别词：这些字眼本身不指向具体人/事/物，允许出现在模糊说法里（如「协和医院」→「某医院」）。
+# 原片段里任何非通用两字片段（如「协和」「清华」「朝阳」）或任意三字连续片段仍一律拦截。
+_REDACT_GENERIC_OVERLAP = frozenset({
+    "医院", "学校", "中学", "大学", "学院", "高校", "机构", "单位", "公司", "组织", "部门", "协会", "中心",
+    "市", "省", "区", "县", "镇", "村", "街", "路", "巷", "号", "楼", "栋", "单元", "地址", "地点", "地方",
+    "年", "月", "日", "时间", "日期", "电话", "手机", "微信", "联系", "方式", "号码", "账号", "邮箱",
+    "人士", "人物", "先生", "女士", "老师", "医生", "护士", "教授", "主任", "领导", "总统", "部长", "官员",
+    "政治", "事件", "议题", "话题", "历史", "会议", "文件", "报告", "备忘录", "说法", "代称", "指代", "内部",
+    "敏感", "特定", "某位", "某国", "某人", "某地", "某处", "某年", "某月", "某日", "某校", "某院",
+})
+
 
 def safe_redaction_replacement(quote: str, replacement: str, fallback: str) -> str:
-    """防泄漏硬守卫：替换说法不得包含原敏感片段（含去标点后的任意连续两字），否则回退到类别默认模糊代称。"""
+    """防泄漏硬守卫：只挡真正会回显原词的说法，允许保留「医院/学校/某年」等通用类别字眼。"""
     r = str(replacement or "").strip().strip("\"'“”‘’[]【】 ")
     q = _REDACT_PUNCT_RE.sub("", str(quote or ""))
     r_clean = _REDACT_PUNCT_RE.sub("", r)
@@ -519,8 +531,11 @@ def safe_redaction_replacement(quote: str, replacement: str, fallback: str) -> s
         return fallback
     if not q or q in r_clean:
         return fallback
-    if len(q) >= 2 and any(q[i:i + 2] in r_clean for i in range(len(q) - 1)):
-        return fallback
+    for n in range(2, len(q) + 1):
+        for i in range(len(q) - n + 1):
+            sub = q[i:i + n]
+            if sub in r_clean and (n >= 3 or sub not in _REDACT_GENERIC_OVERLAP):
+                return fallback
     return r
 
 
@@ -542,6 +557,7 @@ _REDACT_GENERIC_QUOTES = frozenset({
     "今天", "明天", "昨天", "现在", "活动", "政策", "超市", "公园", "项目",
     "这条路", "那条路", "这种情况", "这些情况", "这个地方", "那个地方",
     "这件事", "那件事", "这个事", "那个事", "这事", "那事", "那些事", "这些问题", "那个问题",
+    "我家", "交通", "出行", "方便", "家里", "家里人", "那个地方", "某些人",
     "我", "你", "您", "他", "她", "我们", "你们", "大家", "自己",
 })
 
@@ -701,18 +717,27 @@ def _fill_vague_replacements(
 
     def _one(s: dict, _st: int) -> str:
         default = cat_defaults.get(str(s["category_id"]), "某处内容")
+        msgs = _vague_messages(s, originals, cat_names)
+        kwargs = {
+            "temperature": 0.1, "top_p": 0.9,
+            "response_format": {"type": "json_object", "schema": _VAGUE_SCHEMA},
+            "max_tokens": 80,
+        }
         try:
-            raw = split_think(complete(
-                model_key,
-                _vague_messages(s, originals, cat_names),
-                should_stop,
-                temperature=0.1,
-                top_p=0.9,
-                response_format={"type": "json_object", "schema": _VAGUE_SCHEMA},
-                max_tokens=80,
-            ))
+            raw = split_think(complete(model_key, msgs, should_stop, **kwargs))
             data = json.loads(raw) if raw else {}
-            return safe_redaction_replacement(s["quote"], str(data.get("replacement") or ""), default)
+            first = str(data.get("replacement") or "")
+            ok = safe_redaction_replacement(s["quote"], first, "")
+            if ok:
+                return ok
+            # 首次说法回显了原词或过长：明确告知模型换一个说法再试一次，仍不合格才回退默认代称。
+            msgs = msgs + [
+                {"role": "assistant", "content": json.dumps({"replacement": first}, ensure_ascii=False)},
+                {"role": "user", "content": "这个说法回显了敏感原词或不合适，请结合原句换一个不含原词、自然通顺的模糊说法。"},
+            ]
+            raw2 = split_think(complete(model_key, msgs, should_stop, **kwargs))
+            data2 = json.loads(raw2) if raw2 else {}
+            return safe_redaction_replacement(s["quote"], str(data2.get("replacement") or ""), default)
         except Exception as e:  # noqa: BLE001 - 改写失败不影响脱敏定位，安全回退默认模糊代称
             logger.warning("模糊说法生成失败，回退类别默认代称：%s", e)
             return default
@@ -839,8 +864,8 @@ def redact(
 
     import llm_pool
     window = max(1, int(max_workers)) if max_workers else llm_pool.pool_size()
-    # 实测 qwen3-1.7b：12 句一批会漏中间句，6 句一批在召回与 prefill 开销间最均衡。
-    batch_size = 6
+    # 实测 qwen3-1.7b：12 句一批会漏中间句，4 句一批各句覆盖最均匀（代价是略多 prefill）。
+    batch_size = 4
     start_offset = max(0, min(int(start_index or 0), len(items)))
     batches = [
         (start_offset + off, items[start_offset + off:start_offset + off + batch_size])
