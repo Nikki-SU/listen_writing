@@ -63,7 +63,7 @@ def main():
         "backend/kb_embed.py", "backend/preload.py", "backend/mineru.py",
         "backend/fetch.py", "backend/model_state.py", "backend/storage.py",
         "backend/sentence_merge.py", "backend/zh_table.py",
-        "backend/diarize.py",
+        "backend/diarize.py", "backend/llm_pool.py", "backend/healthcheck.py",
     }
     assert set(changed) <= allowed_changed, f"unexpected changes: {set(changed) - allowed_changed}"
     print("PASS: regeneration differs only in the intended files")

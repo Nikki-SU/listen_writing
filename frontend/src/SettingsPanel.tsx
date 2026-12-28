@@ -437,6 +437,39 @@ export default function SettingsPanel({
               </Hint>
             </Section>
 
+            <Section title="转写完成后自动整理">
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer', fontSize: 13 }}>
+                  <input
+                    type="checkbox"
+                    checked={payload.settings.auto_resegment !== false}
+                    onChange={(e) => void patch({ auto_resegment: e.target.checked }, { auto_resegment: e.target.checked })}
+                    style={{ marginTop: 2 }}
+                  />
+                  <span>
+                    <strong>自动合并断句（AI 整理断句同一引擎）</strong>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                      转写和说话人识别后自动把碎片并成完整句，每批合并结果立刻替换正文并标「已合并」（鼠标悬停看原句），单独存一个版本，可随时在版本历史恢复。
+                    </div>
+                  </span>
+                </label>
+                <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer', fontSize: 13 }}>
+                  <input
+                    type="checkbox"
+                    checked={payload.settings.auto_polish !== false}
+                    onChange={(e) => void patch({ auto_polish: e.target.checked }, { auto_polish: e.target.checked })}
+                    style={{ marginTop: 2 }}
+                  />
+                  <span>
+                    <strong>自动纠错（听错字直接改进正文，并标出存疑句）</strong>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                      确定的听错字在后台过安全守卫后直接写进正文并标「已纠」（悬停看原文）；拿不准的术语不改字、标黄「存疑」并写明怀疑点。改前原稿和改后版本都保留在版本历史，可一键恢复。
+                    </div>
+                  </span>
+                </label>
+              </div>
+            </Section>
+
             <Section title="AI 模型（语义纠错 / 智能脱敏）">
               {payload.options.llm.map((m) => (
                 <ModelRow

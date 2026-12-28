@@ -329,172 +329,27 @@ def split_think(text: str) -> str:
 
 
 _POLISH_SYSTEM = (
-    "你是中文访谈转写稿的语音识别校对员。任务：找出语音识别（ASR）听错、听漏造成的文字错误，把错的字改对。"
-    "不做文字润色，不把口语改成书面语，不改写句子。"
-    "\n\n【第一类：确定听错的，改】"
-    "\n- 同音/近音字误识别。但**只在上下文能确定正确写法时**才改："
-    "「原话」被听成「原画」、「胶头滴管」被听成「浇头地管」这类，必须结合上下文判断，"
-    "上下文不足以确定时不要猜——猜错比不改更糟。"
-    "\n- 指代错乱：指人用他/她，指物或事情用「它」。"
-    "\n- 常见虚词混淆：在/再、的/地/得、做/作、那/哪、以/已、即/既、被/把 等。"
-    "\n- 明显的术语、人名、地名、机构名听错——但专业术语必须格外小心，见下面【第二类】。"
-    "\n- 混进来的乱码、外文符号、明显不是中文的错误字符。"
-    "\n- 缺标点导致断句错乱，可以补标点。"
-    "\n\n【第二类：专业术语与专名——不确定就标黄，不要硬改】"
-    "\n实验术语、化学/生物/医学术语、人名、机构名、方言专名，ASR 经常听成音近的常见词。"
-    "\n- 你能**确定**正确写法（如上下文明确、术语很常见）→ 直接改。"
-    "\n- 你**不确定**是什么术语，但能看出这里不像正常表达（比如「浇头地管」这种不成词的组合）→ "
-    "把整句放进 flagged，写清你怀疑哪里有问题、可能是什么，**不要**在 text 里瞎填一个猜测。"
-    "\n- 绝不为了「让句子读起来通顺」而替换术语。读不通顺但可能是原话的，标黄而不是改。"
-    "\n\n【第三类：整句存疑——标黄，不改】"
-    "\n有些句子你读不懂、明显莫名其妙、逻辑断裂、像是一串不相关的词拼起来的，"
-    "你也不知道该怎么改。这种情况**不要硬改、不要猜**，把整句标出来让人自己看。"
-    "\n判断信号：句子读起来不像中文、词与词接不上、突然出现的陌生词、"
-    "语义与上下文完全不搭、术语密集但无法判断对错。"
-    "\n要假设数据并不干净：访谈里有口音、有专业术语、有方言、有背景噪音，"
-    "ASR 出错是常态。宁可多标几条让人看，也不要放过一句看不懂的。"
-    "\n\n【绝对不许动的】这些是访谈数据本身，改了就是毁证据："
-    "\n- 语气词与口头语：嗯、呃、啊、哦、唉、那个、就是说、然后、就是——一个都不许删，也不许挪位置。"
-    "\n- 停顿、重复、口吃、自我更正。"
-    "\n- 方言词、说话人的个人用词习惯、口语顺序。"
-    "\n- 不许增字、不许删字、不许调换语序、不许把半句话补成完整句。"
-    "\n\n【判断标准】只问一件事：这个字是不是被 ASR 听错了？是就改，不是就别碰。"
-    "「我觉得」改成「我认为」不是听错，是润色，不许改。"
-    "\n\n输出格式：只输出一个 JSON 对象，形如 "
-    '{"changes": [{"id": "句子id", "text": "改好后的完整句子"}], '
-    '"flagged": [{"id": "句子id", "reason": "为什么这句看不懂/怀疑哪里错"}]}。'
-    "\n- changes 只放真正改了字的句子；没改的不要出现。"
-    "\n- flagged 放你看不懂、不确定、怀疑术语听错但不该硬改的句子，reason 要说清怀疑点。"
-    "\n- 同一句可以同时出现在 changes（改确定的部分）和 flagged（标出仍存疑的部分）。"
-    "\n- 两个都为空就输出 {\"changes\": [], \"flagged\": []}。"
-    "\n示例：输入 \"a\\t非连续性，他每个星期一次\" → "
-    '{"changes":[{"id":"a","text":"非连续性，它每个星期一次"}],"flagged":[]}'
-    "（「他」指实验安排，该用「它」）"
-    "\n示例：输入 \"b\\t呃我觉得嗯这个问题啊\" → "
-    '{"changes":[],"flagged":[]}'
-    "（语气词和停顿是数据，没有听错的字）"
-    "\n示例：输入 \"c\\t然后你就拿那个浇头地管滴两滴\" → "
-    '{"changes":[],"flagged":[{"id":"c","reason":"「浇头地管」不像正常词，怀疑是实验器材术语（如「胶头滴管」）听错，但不确定，不敢改"}]}'
-    "\n不要输出解释，不要包代码块。 /no_think"
+    "你是语音识别（ASR）校对员，负责改正访谈句子里听错、听漏、重复识别错的局部字词。"
+    "输入每行是「编号\\t原句」，编号从 0 开始。"
+    "只报告需要改动的局部片段，用 old（原句中逐字存在的片段）和 new（改对后的片段）表示，不要复述整句。"
+    "规则："
+    "1. 优先改结合上下文能确定的原音近音错字、串字乱码、多字叠字（如「只只」→「只」）、明显错误的虚词（它/他、在/再、的/地/得）。"
+    "2. 不确定的专业术语、人名、软件名不要瞎猜改字，放进 flagged 并写清怀疑点。"
+    "3. 保留说话人的口语和语气词，不做书面语润色。"
+    "4. 严禁输出 old 与 new 相同的项目！没改的句子绝对不要放进 changes；宁可 changes 为空数组，也不要把原句照抄进 old 和 new。"
+    '只输出 JSON 对象：{"changes":[{"id":"0","old":"原文片段","new":"改后片段"}],"flagged":[{"id":"2","reason":"怀疑点"}]}。'
+    "示例：输入 0\t我们明天在见个面 / 1\t这个模型只只出现在本地 / 2\t用那个OBCD软件画图 → "
+    '{"changes":[{"id":"0","old":"在见","new":"再见"},{"id":"1","old":"只只","new":"只"}],"flagged":[{"id":"2","reason":"OBCD可能是软件名误识别，不确定原名"}]}'
+    "没有问题就输出 {\"changes\":[],\"flagged\":[]}。不要解释、不要代码块。"
 )
 
 
-def _engine(
-    model_key: str,
-    on_status: Callable[[str], None] | None = None,
-    should_stop: Callable[[], bool] | None = None,
-):
-    """按档位装载 llama.cpp 引擎（首次会触发 GGUF 下载）。
-
-    装载 4B 要在磁盘上读 2GB 以上并把权重放进内存，慢机器上要几十秒；
-    这里把「下载 / 装载」分阶段报给界面，避免用户只看到一条不动的进度。
-    """
-    with _engine_lock:
-        if model_key not in _engines:
-            from llama_cpp import Llama
-
-            if on_status:
-                on_status("正在检查本地模型文件…")
-            path = ensure_model(model_key, on_status, should_stop=should_stop)
-            if should_stop is not None and should_stop():
-                raise Cancelled()
-            if on_status:
-                on_status("正在装载模型到内存（首次较慢，之后会复用）…")
-            _engines[model_key] = Llama(
-                model_path=str(path),
-                n_ctx=4096,
-                n_threads=max(1, (os.cpu_count() or 4) // 2),
-                verbose=False,
-            )
-        return _engines[model_key]
-
-
-def _complete(
-    engine,
-    messages: list[dict],
-    should_stop: Callable[[], bool] | None = None,
-    **kwargs,
-) -> str:
-    """流式生成并拼接文本；每个 chunk 检查停止标记，停止能在一秒内生效。
-
-    非流式调用要等整批生成完（长录音一批可达 40 秒），用户点了「停止」也要干等；
-    这里改成边生成边检查，停止几乎立刻生效。
-    """
-    parts: list[str] = []
-    for piece in engine.create_chat_completion(messages=messages, stream=True, **kwargs):
-        if should_stop is not None and should_stop():
-            raise Cancelled()
-        try:
-            delta = piece["choices"][0].get("delta") or {}
-        except (KeyError, IndexError, TypeError):
-            continue
-        text = delta.get("content") or ""
-        if text:
-            parts.append(text)
-    return "".join(parts)
-
-
-def complete(
-    model_key: str,
-    messages: list[dict],
-    should_stop: Callable[[], bool] | None = None,
-    on_status: Callable[[str], None] | None = None,
-    **kwargs,
-) -> str:
-    """在推理子进程池里执行一次对话生成，返回完整文本（多个任务并发执行）。"""
-    import llm_pool
-
-    return llm_pool.complete(
-        model_key, messages, on_status=on_status, should_stop=should_stop, **kwargs
-    )
-
-
-def stream(
-    model_key: str,
-    messages: list[dict],
-    should_stop: Callable[[], bool] | None = None,
-    on_status: Callable[[str], None] | None = None,
-    **kwargs,
-):
-    """在推理子进程池里执行流式生成，逐段 yield 文本增量。"""
-    import llm_pool
-    import queue
-
-    q: "queue.Queue[str | None]" = queue.Queue()
-    box: dict = {}
-
-    def worker() -> None:
-        try:
-            box["text"] = llm_pool.complete(
-                model_key,
-                messages,
-                on_status=on_status,
-                should_stop=should_stop,
-                on_delta=lambda t: q.put(t),
-                **kwargs,
-            )
-        except Exception as e:  # noqa: BLE001 - 回传给调用方统一处理
-            box["error"] = e
-        finally:
-            q.put(None)
-
-    threading.Thread(target=worker, daemon=True).start()
-    while True:
-        piece = q.get()
-        if piece is None:
-            break
-        yield piece
-    if "error" in box:
-        raise box["error"]
-
-
 def _polish_messages(batch: list[dict]) -> list[dict]:
-    lines = "\n".join(f"{s['id']}\t{s.get('text', '')}" for s in batch)
+    lines = "\n".join(f"{i}\t{str(s.get('text', '')).strip()}" for i, s in enumerate(batch))
     return [
         {"role": "system", "content": _POLISH_SYSTEM},
-        {"role": "user", "content": "句子列表（每行：id + 制表符 + 原文）：\n" + lines},
+        {"role": "user", "content": f"句子列表（编号 0–{len(batch)-1}）：\n" + lines},
     ]
-
 
 def _iter_json_objects(text: str):
     """从可能被截断/带废话的文本里逐个抠出顶层对象。
@@ -683,7 +538,9 @@ def redact(
         ))
         if not raw:
             continue
-        known = {s["id"]: s for s in batch}
+        known = {str(i): s for i, s in enumerate(batch)}
+        for s in batch:
+            known[str(s["id"])] = s  # 兼容模型偶尔直接回传原句 hex id
         for item in _parse_changes(raw):
             sid = str(item.get("id") or "")
             quote = str(item.get("quote") or "").strip()
@@ -722,31 +579,179 @@ def redact(
     return result
 
 
+def _engine(
+    model_key: str,
+    on_status: Callable[[str], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
+):
+    """按档位装载 llama.cpp 引擎（首次会触发 GGUF 下载）。
+
+    装载 4B 要在磁盘上读 2GB 以上并把权重放进内存，慢机器上要几十秒；
+    这里把「下载 / 装载」分阶段报给界面，避免用户只看到一条不动的进度。
+    """
+    with _engine_lock:
+        if model_key not in _engines:
+            from llama_cpp import Llama
+
+            if on_status:
+                on_status("正在检查本地模型文件…")
+            path = ensure_model(model_key, on_status, should_stop=should_stop)
+            if should_stop is not None and should_stop():
+                raise Cancelled()
+            if on_status:
+                on_status("正在装载模型到内存（首次较慢，之后会复用）…")
+            _engines[model_key] = Llama(
+                model_path=str(path),
+                n_ctx=4096,
+                n_threads=max(1, (os.cpu_count() or 4) // 2),
+                verbose=False,
+            )
+        return _engines[model_key]
+
+
+def _complete(
+    engine,
+    messages: list[dict],
+    should_stop: Callable[[], bool] | None = None,
+    **kwargs,
+) -> str:
+    """流式生成并拼接文本；每个 chunk 检查停止标记，停止能在一秒内生效。
+
+    非流式调用要等整批生成完（长录音一批可达 40 秒），用户点了「停止」也要干等；
+    这里改成边生成边检查，停止几乎立刻生效。
+    """
+    parts: list[str] = []
+    for piece in engine.create_chat_completion(messages=messages, stream=True, **kwargs):
+        if should_stop is not None and should_stop():
+            raise Cancelled()
+        try:
+            delta = piece["choices"][0].get("delta") or {}
+        except (KeyError, IndexError, TypeError):
+            continue
+        text = delta.get("content") or ""
+        if text:
+            parts.append(text)
+    return "".join(parts)
+
+
+def complete(
+    model_key: str,
+    messages: list[dict],
+    should_stop: Callable[[], bool] | None = None,
+    on_status: Callable[[str], None] | None = None,
+    **kwargs,
+) -> str:
+    """在推理子进程池里执行一次对话生成，返回完整文本（多个任务并发执行）。"""
+    import llm_pool
+
+    return llm_pool.complete(
+        model_key, messages, on_status=on_status, should_stop=should_stop, **kwargs
+    )
+
+
+def stream(
+    model_key: str,
+    messages: list[dict],
+    should_stop: Callable[[], bool] | None = None,
+    on_status: Callable[[str], None] | None = None,
+    **kwargs,
+):
+    """在推理子进程池里执行流式生成，逐段 yield 文本增量。"""
+    import llm_pool
+    import queue
+
+    q: "queue.Queue[str | None]" = queue.Queue()
+    box: dict = {}
+
+    def worker() -> None:
+        try:
+            box["text"] = llm_pool.complete(
+                model_key,
+                messages,
+                on_status=on_status,
+                should_stop=should_stop,
+                on_delta=lambda t: q.put(t),
+                **kwargs,
+            )
+        except Exception as e:  # noqa: BLE001 - 回传给调用方统一处理
+            box["error"] = e
+        finally:
+            q.put(None)
+
+    threading.Thread(target=worker, daemon=True).start()
+    while True:
+        piece = q.get()
+        if piece is None:
+            break
+        yield piece
+    if "error" in box:
+        raise box["error"]
+
+
+
+
 _RESEGMENT_SYSTEM = (
-    "你是中文访谈转写稿的断句编辑。输入是按说话停顿切开的碎片，一个碎片往往只是半句话。"
-    "任务：把属于同一句话的连续碎片合并成完整句子；最终每一条都必须能独立成句，"
-    "以句号/问号/感叹号结尾，绝不能把逗号留在句末。"
-    "判断边界只看语义是否说完：碎片已带句末标点、语义明显完整、或说话人/停顿明显切换时才另起一句；"
-    "否则继续往下合并，不要保留「一个碎片就是一句」的原始切分。"
-    # 刻意不给字数标准。访谈里一句话说三五十字是常态，说上百字也不稀奇
-    # （受访者讲一段经历就是一长句）。按字数断句会把一句完整的话从中间劈开，
-    # 那是比不合并更严重的错误——用户明确要求不要这种形式化标准。
-    "不要按字数判断：说话人一口气说很长是正常的，只要语义没说完就不要断。"
-    "原文的语气词（嗯、呃、啊、那个）与重复一律保留，不改写、不删词、不增加原文没有的信息。"
-    '只输出一个 JSON 数组，元素形如 {"ids": ["id1", "id2"], "text": "合并后的完整句子"}；'
-    "从第一组到最后一组必须按输入顺序覆盖所有 id，每个 id 恰好出现一次，不能漏句、不能改顺序；"
-    '示例：输入 a\\t呃那个 / b\\t我们明天 / c\\t早上九点开会 / d\\t你觉得呢 / e\\t可以'
-    '输出 [{"ids":["a","b","c"],"text":"呃那个，我们明天早上九点开会。"},{"ids":["d","e"],"text":"你觉得呢？可以。"}]'
-    "不要输出解释，也不要包代码块。 /no_think"
+    "你是中文访谈转写稿的断句编辑。输入是按停顿切开的碎片列表，每行是「编号\\t原文」，编号从 0 开始。"
+    "你的唯一任务：判断哪些连续编号的碎片属于同一句话，输出分组后的编号数组。"
+    "规则："
+    "1. 同一句话被从中间切开的碎片合并为一组；语义已完整说完、换了话题或换人说话则另起一组。"
+    "2. 只按语义完整性判断，不要按字数切；语气词与口语重复是数据，不因此拆组。"
+    "3. 每组编号必须连续（如 [0,1,2]），组与组按编号从小到大排列，不重叠、不遗漏，"
+    "合起来恰好覆盖 0 到最大编号的所有编号。"
+    "4. 不需要你写出合并后的句子文字，程序会按编号拼接原文。"
+    '只输出一个 JSON 对象 {"groups": [[0,1,2],[3,4,5],[6]]}；不要解释、不要代码块。'
 )
 
 
 def _resegment_messages(batch: list[dict]) -> list[dict]:
-    lines = "\n".join(f"{s['id']}\t{s.get('text', '')}" for s in batch)
+    lines = "\n".join(f"{i}\t{str(s.get('text', '')).strip()}" for i, s in enumerate(batch))
     return [
         {"role": "system", "content": _RESEGMENT_SYSTEM},
-        {"role": "user", "content": "碎片列表（每行：id + 制表符 + 原文）：\n" + lines},
+        {"role": "user", "content": f"碎片列表（共 {len(batch)} 条，编号 0–{len(batch)-1}）：\n" + lines},
     ]
+
+
+def _parse_reseg_groups(raw: str, n: int) -> list[list[int]]:
+    """解析分组的编号数组输出（主格式 [[0,1],[2,3]]，兼容 {"ids":[...]} 或 {"groups":[...]}）。"""
+    text = (raw or "").strip()
+    if not text or n <= 0:
+        return []
+    text = re.sub(r"^```(?:json)?\s*", "", text)
+    text = re.sub(r"\s*```$", "", text).strip()
+    data = None
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        m = re.search(r"\[.*\]", text, flags=re.S)
+        if m:
+            try:
+                data = json.loads(m.group(0))
+            except json.JSONDecodeError:
+                data = None
+    if isinstance(data, dict):
+        data = data.get("groups") or data.get("result") or data.get("changes")
+    if not isinstance(data, list):
+        return []
+    out: list[list[int]] = []
+    for item in data:
+        ids = item if isinstance(item, list) else (item.get("ids") if isinstance(item, dict) else None)
+        if not isinstance(ids, list) or not ids:
+            continue
+        grp: list[int] = []
+        ok = True
+        for v in ids:
+            try:
+                iv = int(v)
+            except (TypeError, ValueError):
+                ok = False
+                break
+            if not (0 <= iv < n):
+                ok = False
+                break
+            grp.append(iv)
+        if ok:
+            out.append(grp)
+    return out
 
 
 def _norm_text(text: str) -> str:
@@ -764,10 +769,12 @@ _ANY_END = "，。！？；：、,.!?;:…"
 
 
 def join_sentences(parts: list[str]) -> str:
-    """按中文书写习惯拼接碎片，而不是把字硬粘在一起。
+    """按中文书写习惯拼接碎片成一句完整的话。
 
-    - 中间碎片没有标点 → 补「，」；已有标点（ASR 常给逗号）→ 原样保留；
-    - 最后一片没有句末标点 → 补「。」；以逗号/分号收尾 → 换成「。」。
+    - 转写阶段给每个碎片机械补了句号「。」：合并成一句时中间碎片的机械句号必须去掉换成逗号，
+      否则会出现「就等一下。O我等他的画出来。」这种一句话里好几个句号的假合并；
+    - 已有逗号/分号的碎片原样保留标点，无标点补「，」；
+    - 末片保证以句末标点（。！？）收尾。
     """
     texts = [str(p or "").strip() for p in parts]
     texts = [t for t in texts if t]
@@ -777,7 +784,13 @@ def join_sentences(parts: list[str]) -> str:
     joined: list[str] = []
     for i, text in enumerate(texts):
         if i < last:
-            if text[-1] not in _ANY_END:
+            if text[-1] == "。":
+                text = text[:-1].rstrip() + "，"
+            elif text[-1] in "、":
+                text = text[:-1].rstrip() + "，"
+            elif text[-1] in "，；：,;":
+                text = text[:-1].rstrip() + "，"
+            elif text[-1] not in _SENTENCE_END:
                 text += "，"
         else:
             if text[-1] in "，、；：,;:":
@@ -785,7 +798,12 @@ def join_sentences(parts: list[str]) -> str:
             elif text[-1] not in _SENTENCE_END:
                 text += "。"
         joined.append(text)
-    return "".join(joined)
+    out = "".join(joined)
+    # 清理衔接处可能出现的连续标点（如「，。」或「。，」）
+    out = re.sub(r"[，、]\s*[。]", "。", out)
+    out = re.sub(r"[。]\s*[，]", "。", out)
+    out = re.sub(r"[，]{2,}", "，", out)
+    return out
 
 
 def _merge_group(group: list[dict], text: str) -> dict:
@@ -846,9 +864,10 @@ def _rule_groups(items: list[dict]) -> list[list[dict]]:
         gap = int(s.get("start_ms") or 0) - int(prev.get("end_ms") or 0)
         span = int(s.get("end_ms") or 0) - int(current[0].get("start_ms") or 0)
         speaker_changed = bool(s.get("speaker")) and bool(prev.get("speaker")) and s["speaker"] != prev["speaker"]
+        # 注意：转写规则给每个碎片机械补了「。」，绝不能以句末句号作为切断信号，
+        # 否则模型未合并时规则兜底也会一句都并不了（16 进 16 出）。只看真实停顿/跨度/说话人切换。
         close = (
-            _STRONG_END.search(str(prev.get("text") or "").strip()) is not None
-            or gap > _RULE_MAX_GAP_MS
+            gap > _RULE_MAX_GAP_MS
             or span > _RULE_MAX_SPAN_MS
             or len(current) >= _RULE_MAX_FRAGMENTS
             or speaker_changed
@@ -866,6 +885,76 @@ def _rule_groups(items: list[dict]) -> list[list[dict]]:
 def _rule_merge_run(run: list[dict]) -> list[dict]:
     """把一段没被模型合并的碎片按停顿/长度规则并成句子。"""
     return [_merge_group(group, "") for group in _rule_groups(run)]
+
+
+def resegment_batch(
+    batch: list[dict],
+    model_key: str | None = None,
+    should_stop: Callable[[], bool] | None = None,
+    on_status: Callable[[str], None] | None = None,
+    start: int = 0,
+) -> list[dict]:
+    """整理单批断句（手动「AI 整理断句」与自动转写后合并共用同一引擎，保证效果一致）。
+
+    返回本批整理后的句子列表（每项含 source_ids 原始碎片 id 列表与保留的 speaker）。
+    """
+    if not runtime_available():
+        raise RuntimeError(RUNTIME_MISSING_MSG)
+    key = model_key or DEFAULT_LLM_MODEL
+    if key not in LLM_MODELS:
+        raise ValueError(f"未知的 AI 模型：{key}")
+    if not batch:
+        return []
+    result: list[dict] = []
+    if should_stop is not None and should_stop():
+        raise Cancelled()
+    if on_status:
+        on_status(f"正在整理第 {start + 1}–{start + len(batch)} 句…")
+    raw = split_think(complete(
+        key,
+        _resegment_messages(batch),
+        should_stop,
+        on_status=on_status,
+        temperature=0.1,
+        top_p=0.9,
+        response_format={"type": "json_object"},
+        max_tokens=min(1024, max(200, len(batch) * 16)),
+    ))
+    parsed_groups = _parse_reseg_groups(raw, len(batch)) if raw else []
+    groups = [{"ids": [batch[i]["id"] for i in grp]} for grp in parsed_groups]
+
+    pos = {s["id"]: i for i, s in enumerate(batch)}
+    cursor = 0
+    for g in groups:
+        ids = [str(x) for x in (g.get("ids") or []) if str(x) in pos]
+        # 只接受连续片段；超过 8 条的分组视为模型“整段硬并”，跳过。
+        if not ids or len(ids) > 8:
+            continue
+        # 单碎片分组等于「没合并」：不直接采用，交给规则合并，
+        # 否则模型逐句返回原样时，界面看起来和整理前完全一样。
+        if len(ids) == 1:
+            continue
+        first = pos[ids[0]]
+        if first < cursor:
+            continue
+        valid = True
+        for offset, sid in enumerate(ids):
+            if pos[sid] != first + offset:
+                valid = False
+                break
+        if not valid:
+            continue
+        group = batch[first:first + len(ids)]
+        # 严格尊重模型的分组边界，不再程序自作主张向后吃碎片（那会把相邻组拉长串成一团）。
+        # 拼接文字由 join_sentences 负责（去掉片尾机械句号换成逗号，末句补句号）。
+        if first > cursor:
+            for rg in _rule_groups(batch[cursor:first]):
+                result.append(_merge_group(rg, ""))
+        result.append(_merge_group(group, ""))
+        cursor = first + len(group)
+    if cursor < len(batch):
+        result.extend(_rule_merge_run(batch[cursor:]))
+    return result
 
 
 def resegment(
@@ -895,110 +984,8 @@ def resegment(
 
     result: list[dict] = []
     for start, batch in _batches(items, RESEGMENT_BATCH, RESEGMENT_FIRST_BATCH):
-        if should_stop is not None and should_stop():
-            raise Cancelled()
-        if on_status:
-            on_status(f"正在整理第 {start + 1}–{start + len(batch)} 句…")
-        raw = split_think(complete(
-            key,
-            _resegment_messages(batch),
-            should_stop,
-            on_status=on_status,
-            temperature=0.1,
-            top_p=0.9,
-            max_tokens=min(2048, max(256, len(batch) * 48)),
-        ))
-        groups = _parse_changes(raw) if raw else []
-
-        pos = {s["id"]: i for i, s in enumerate(batch)}
-        cursor = 0
-        for g in groups:
-            ids = [str(x) for x in (g.get("ids") or []) if str(x) in pos]
-            # 只接受连续片段；超过 8 条的分组视为模型“整段硬并”，跳过。
-            if not ids or len(ids) > 8:
-                continue
-            # 单碎片分组等于「没合并」：不直接采用，交给规则合并，
-            # 否则模型逐句返回原样时，界面看起来和整理前完全一样。
-            if len(ids) == 1:
-                continue
-            first = pos[ids[0]]
-            if first < cursor:
-                continue
-            valid = True
-            for offset, sid in enumerate(ids):
-                if pos[sid] != first + offset:
-                    valid = False
-                    break
-            if not valid:
-                continue
-            group = batch[first:first + len(ids)]
-
-            # 这里原来有一条「不跨过已经带句末标点的碎片」的硬规则：只要组内
-            # 某一句以句号结尾，就把分组砍到那里。它的本意是防止把两句完整的
-            # 话硬并成一句。
-            #
-            # 但实测（真实 1173 句访谈）这条规则让 AI 合并彻底失效：
-            # 转写阶段的规则合并会把**每一个碎片**都封上「。」（哪怕语义
-            # 明显没说完），于是 1173 句 100% 都以句号结尾，模型给出 6 句
-            # 一组、第一句就命中，cut 立刻变成 1，整组被砍成一句——等于
-            # 一条都没合并，用户看到的就是「AI 合并完全不起作用」。
-            #
-            # 关键区别：转写阶段加的句号是**机械补的**，不代表语义结束；
-            # 模型是在读过整组语义之后才决定合并的，它的判断比「末字是不是
-            # 句号」可靠得多。所以这里改成：模型说并，就并。真正防止
-            # 并错句的约束交给 _merge_group 的「只动标点、不改字」校验，
-            # 以及下面按停顿/发言人/跨度的边界检查。
-            text = str(g.get("text") or "")
-
-            # 模型这一组若仍以逗号/无标点收尾，说明还是半句：继续向后吃碎片，
-            # 直到遇到句末标点（或停顿/长度/发言人边界），不能把半句硬封成句号。
-            guess = (text or join_sentences([str(s.get("text") or "") for s in group])).strip()
-            if not _STRONG_END.search(guess):
-                chars = len(_norm_text(guess))
-                while first + len(group) < len(batch):
-                    nxt = batch[first + len(group)]
-                    prev = group[-1]
-                    gap = int(nxt.get("start_ms") or 0) - int(prev.get("end_ms") or 0)
-                    span = int(nxt.get("end_ms") or 0) - int(group[0].get("start_ms") or 0)
-                    speaker_changed = (
-                        bool(nxt.get("speaker"))
-                        and bool(prev.get("speaker"))
-                        and nxt["speaker"] != prev["speaker"]
-                    )
-                    add = len(_norm_text(str(nxt.get("text") or "")))
-                    if (
-                        gap > _RULE_MAX_GAP_MS
-                        or span > _RULE_MAX_SPAN_MS
-                        or chars + add > 60
-                        or speaker_changed
-                    ):
-                        break
-                    group.append(nxt)
-                    chars += add
-                    text = ""
-                    if _STRONG_END.search(str(nxt.get("text") or "").strip()):
-                        break
-
-            # 模型分组之前没覆盖的碎片：按停顿/长度规则合并。
-            # 若最后一段还是半句（末尾没有句末标点），把它接到本组前面，
-            # 避免在同一句话中间硬断成「……，」+「下一句。」。
-            consumed = len(group)
-            if first > cursor:
-                rule_groups = _rule_groups(batch[cursor:first])
-                tail: list[dict] = []
-                if rule_groups and not _STRONG_END.search(
-                    str(rule_groups[-1][-1].get("text") or "").strip()
-                ):
-                    tail = rule_groups.pop()
-                for rg in rule_groups:
-                    result.append(_merge_group(rg, ""))
-                if tail:
-                    group = tail + group
-                    text = ""
-            result.append(_merge_group(group, text))
-            cursor = first + consumed
-        if cursor < len(batch):
-            result.extend(_rule_merge_run(batch[cursor:]))
+        batch_out = resegment_batch(batch, key, should_stop=should_stop, on_status=on_status, start=start)
+        result.extend(batch_out)
         if on_batch:
             partial = [{**s, "index": i} for i, s in enumerate(result)]
             on_batch(partial, min(start + len(batch), len(items)))
@@ -1014,31 +1001,145 @@ _FILLER_CHARS = re.compile(r"[嗯呃额啊哦噢欸诶]")
 
 
 def _safe_polish(before: str, after: str) -> bool:
-    """纠错建议的改动幅度守卫。
-
-    允许同音字、错别字的修正与补标点；不允许删语气词、增删字、把半句补成另一句，
-    也不允许整句改写。用语气词守恒 + 等长替换 + 字符相似度三重约束，宁可少给建议。
-    """
+    """纠错安全守卫：允许同音错字替换与小幅增删（如修叠词/漏字），拦截整句重写与大段删改。"""
     a = _norm_text(before)
     b = _norm_text(after)
     if not a or not b:
         return False
-    # 语气词不只要保留，位置也不能挪（删字/插字会让它们整体位移）。
-    if [(m.start(), m.group()) for m in _FILLER_CHARS.finditer(a)] != [
-        (m.start(), m.group()) for m in _FILLER_CHARS.finditer(b)
-    ]:
-        return False
     if a == b:
-        # 只动了标点：允许补标点，不允许把句末标点删掉（会把稿子越改越难读）。
-        return len(_PUNCT_RE.findall(after)) > len(_PUNCT_RE.findall(before))
-    if len(a) != len(b):
-        # 只接受等长替换（同音字/错字）；增字、删字都可能改掉访谈内容，宁可不给建议。
+        return len(_PUNCT_RE.findall(after)) >= len(_PUNCT_RE.findall(before)) and len(after) > 0
+    fa = _FILLER_CHARS.findall(a)
+    fb = _FILLER_CHARS.findall(b)
+    if len(fa) >= 4 and len(fb) < len(fa) // 2:
         return False
     matcher = difflib.SequenceMatcher(None, a, b)
-    # 只允许「原地替换」；出现 delete/insert 说明语序或字数被动过，一律丢弃。
-    if any(op not in ("equal", "replace") for op, _, _, _, _ in matcher.get_opcodes()):
+    len_diff = abs(len(a) - len(b))
+    if len_diff > max(4, len(a) // 4):
         return False
-    return matcher.ratio() >= 0.5
+    return matcher.ratio() >= 0.68
+
+
+class _BatchParseError(Exception):
+    pass
+
+
+def polish_batch(
+    batch: list[dict],
+    model_key: str | None = None,
+    should_stop: Callable[[], bool] | None = None,
+    on_status: Callable[[str], None] | None = None,
+    start: int = 0,
+) -> list[dict]:
+    """对单批句子跑一次 AI 纠错，返回本批建议列表（模型只给 old→new 局部替换）。
+
+    手动 polish 循环与自动后处理的多批并发都调用它，保证引擎一致、支持并发。
+    """
+    if not runtime_available():
+        raise RuntimeError(RUNTIME_MISSING_MSG)
+    key = model_key or DEFAULT_LLM_MODEL
+    if key not in LLM_MODELS:
+        raise ValueError(f"未知的 AI 模型：{key}")
+    if not batch:
+        return []
+    if should_stop is not None and should_stop():
+        raise Cancelled()
+    if on_status:
+        on_status(f"正在校对第 {start + 1}–{start + len(batch)} 句…")
+    out_sugs: list[dict] = []
+    raw = split_think(complete(
+        key,
+        _polish_messages(batch),
+        should_stop,
+        on_status=on_status,
+        temperature=0.1,
+        top_p=0.9,
+        response_format={"type": "json_object"},
+        max_tokens=min(1024, max(240, len(batch) * 64)),
+    ))
+    if not raw:
+        return []
+    # 短编号为主键，同时兼容模型偶发回传原 hex id
+    known: dict[str, dict] = {str(i): s for i, s in enumerate(batch)}
+    for s in batch:
+        known[str(s["id"])] = s
+    try:
+        changes, flagged = _parse_polish_output(raw)
+    except RuntimeError as e:
+        failed_batches += 1
+        last_error = str(e)
+        logger.warning("纠错批次解析失败（%s）：%s", start, e)
+        raise _BatchParseError(str(e))
+
+    # 同一句可能有多处局部替换：基于原句累积替换后再统一过守卫，生成一条完整句子建议
+    accumulated: dict[str, str] = {}
+    touched_order: list[str] = []
+    for ch in changes:
+        sid = str(ch.get("id") or "").strip()
+        original = known.get(sid)
+        if original is None:
+            continue
+        sid = str(original["id"])  # 归一为原句 id
+        before_base = str(original.get("text") or "")
+        cur_text = accumulated.get(sid, before_base)
+        old_s = ch.get("old")
+        new_s = ch.get("new")
+        if isinstance(old_s, str) and old_s and isinstance(new_s, str) and old_s != new_s:
+            # 仅接受能在原句中精确定位的局部替换；找不到位置宁可不改
+            if old_s not in cur_text:
+                if old_s not in before_base:
+                    continue
+                cur_text = cur_text.replace(old_s, new_s, 1) if old_s in cur_text else cur_text
+            else:
+                cur_text = cur_text.replace(old_s, new_s, 1)
+            if sid not in accumulated:
+                touched_order.append(sid)
+            accumulated[sid] = cur_text
+        else:
+            # 兼容模型仍返回整句 text 的情况
+            after_full = str(ch.get("text") or "").strip()
+            if after_full and after_full != cur_text:
+                if sid not in accumulated:
+                    touched_order.append(sid)
+                accumulated[sid] = after_full
+
+    batch_start_idx = len(out_sugs)
+    for sid in touched_order:
+        original = next((s for s in batch if str(s["id"]) == sid), None)
+        if original is None:
+            continue
+        before = str(original.get("text") or "")
+        after = accumulated[sid].strip()
+        if after == before or not _safe_polish(before, after):
+            continue
+        out_sugs.append({
+            "sentence_id": sid,
+            "index": int(original.get("index", 0)),
+            "before": before,
+            "after": after,
+            "kind": "change",
+        })
+
+    changed_ids = {s["sentence_id"] for s in out_sugs[batch_start_idx:]}
+    for item in flagged:
+        sid = str(item.get("id") or "").strip()
+        original = known.get(sid)
+        if original is None:
+            continue
+        sid = str(original["id"])
+        if sid in changed_ids:
+            continue
+        before = str(original.get("text") or "")
+        if not before.strip():
+            continue
+        out_sugs.append({
+            "sentence_id": sid,
+            "index": int(original.get("index", 0)),
+            "before": before,
+            "after": before,
+            "kind": "flag",
+            "reason": str(item.get("reason") or "").strip() or "AI 认为这句可能有听错但不确定，请人工核对",
+        })
+    return out_sugs
 
 
 def polish(
@@ -1047,107 +1148,38 @@ def polish(
     on_status: Callable[[str], None] | None = None,
     on_batch: Callable[[list[dict], int], None] | None = None,
     should_stop: Callable[[], bool] | None = None,
+    start_index: int = 0,
 ) -> list[dict]:
-    """AI 语义纠错：只返回建议，不改正文。
-
-    返回 [{sentence_id, index, before, after}]；调用方负责让用户逐条接受。
-    `on_batch(累计建议, 已处理句数)` 每批结束回调一次，供接口边跑边吐进度。
-    运行时未安装时抛 `RuntimeError(RUNTIME_MISSING_MSG)`，接口原样转给界面。
-    """
+    """AI 语义纠错：逐批调用 polish_batch，返回累计建议列表（不直接改正文）。支持 start_index 续跑。"""
     if not runtime_available():
         raise RuntimeError(RUNTIME_MISSING_MSG)
     key = model_key or DEFAULT_LLM_MODEL
     if key not in LLM_MODELS:
         raise ValueError(f"未知的 AI 模型：{key}")
-
     items = [s for s in sentences if str(s.get("text") or "").strip()]
     if not items:
         return []
-
     suggestions: list[dict] = []
     failed_batches = 0
     batch_count = 0
     last_error = ""
-    for start, batch in _batches(items, POLISH_BATCH, POLISH_FIRST_BATCH):
+    start_offset = max(0, min(int(start_index or 0), len(items)))
+    for rel_start, batch in _batches(items[start_offset:], POLISH_BATCH, POLISH_FIRST_BATCH):
+        start = start_offset + rel_start
         if should_stop is not None and should_stop():
             raise Cancelled()
         batch_count += 1
-        if on_status:
-            on_status(f"正在校对第 {start + 1}–{start + len(batch)} 句…")
-        raw = split_think(complete(
-            key,
-            _polish_messages(batch),
-            should_stop,
-            on_status=on_status,
-            temperature=0.2,
-            top_p=0.9,
-            # 中文 + JSON 包装下 160 tokens/句偏紧，长句会在数组中间被硬截断。
-            max_tokens=min(1536, max(256, len(batch) * 96)),
-        ))
-        if not raw:
-            if on_batch:
-                on_batch(list(suggestions), min(start + len(batch), len(items)))
-            continue
-        known = {s["id"]: s for s in batch}
         try:
-            changes, flagged = _parse_polish_output(raw)
-        except RuntimeError as e:
-            # 单批输出坏了不该拖垮整段稿子：记下来继续后面的批次。
+            batch_sugs = polish_batch(batch, key, should_stop=should_stop, on_status=on_status, start=start)
+        except _BatchParseError as e:
             failed_batches += 1
             last_error = str(e)
             logger.warning("纠错批次解析失败（%s）：%s", start, e)
-            if on_batch:
-                on_batch(list(suggestions), min(start + len(batch), len(items)))
-            continue
-        for change in changes:
-            sid = str(change.get("id") or "")
-            after = str(change.get("text") or "").strip()
-            original = known.get(sid)
-            if original is None or not after:
-                continue
-            before = str(original.get("text") or "")
-            if after == before:
-                continue
-            if not _safe_polish(before, after):
-                # 模型偶尔会把「呃那个」补成一句完整的话（凭空加事实）。
-                # 纠错只允许改错别字/标点/语气词，改动幅度异常的一律丢弃。
-                logger.warning("丢弃疑似改写的纠错建议：%r -> %r", before, after)
-                continue
-            suggestions.append({
-                "sentence_id": sid,
-                "index": int(original.get("index", 0)),
-                "before": before,
-                "after": after,
-                "kind": "change",
-            })
-        # 存疑句：不改字，只标黄让人自己看。
-        # 这类句子模型读不懂或怀疑术语听错，硬改会毁掉原始数据。
-        changed_ids = {s["sentence_id"] for s in suggestions if s.get("kind") == "change"}
-        for item in flagged:
-            sid = str(item.get("id") or "")
-            reason = str(item.get("reason") or "").strip()
-            original = known.get(sid)
-            if original is None:
-                continue
-            before = str(original.get("text") or "")
-            if not before.strip():
-                continue
-            # 已经有改动建议的句子不再单独标黄：改动本身就在右栏可见，
-            # 再叠一条只会让人点两遍。除非这条存疑理由说明了别的问题。
-            if sid in changed_ids:
-                continue
-            suggestions.append({
-                "sentence_id": sid,
-                "index": int(original.get("index", 0)),
-                "before": before,
-                "after": before,
-                "kind": "flag",
-                "reason": reason or "AI 认为这句可能有问题，但不确定该怎么改",
-            })
+            batch_sugs = []
+        suggestions.extend(batch_sugs)
         if on_batch:
             on_batch(list(suggestions), min(start + len(batch), len(items)))
     if batch_count and failed_batches == batch_count:
-        # 全部批次都解析失败才报错；部分失败时把已成功的建议照常返回。
         raise RuntimeError(last_error or "AI 纠错失败：模型输出无法解析")
     return suggestions
 

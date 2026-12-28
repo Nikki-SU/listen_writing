@@ -36,6 +36,9 @@ DEFAULT_SETTINGS = {
     # ASR 有时输出繁体（Whisper 训练语料里繁体不少），中国大陆用户不需要；
     # 但也不能强制所有人，所以做成开关。转换只改文字，不动时间轴与发言人。
     "zh_style": "simplified",
+    # 转写完成后是否自动执行 AI 合并断句、AI 纠错（在用户界面逐步展示结果并留独立版本）。
+    "auto_resegment": True,
+    "auto_polish": True,
 }
 
 
@@ -391,6 +394,8 @@ def get_settings() -> dict:
     settings.setdefault("llm_model", DEFAULT_SETTINGS["llm_model"])
     # 老用户的 settings.json 里没有这个字段：补默认简体，不覆盖已设置的值。
     settings.setdefault("zh_style", DEFAULT_SETTINGS["zh_style"])
+    settings.setdefault("auto_resegment", DEFAULT_SETTINGS["auto_resegment"])
+    settings.setdefault("auto_polish", DEFAULT_SETTINGS["auto_polish"])
     return settings
 
 
@@ -405,6 +410,9 @@ def update_settings(fields: dict) -> dict:
     for key in ("asr_model", "llm_model", "zh_style"):
         if fields.get(key):
             settings[key] = str(fields[key])
+    for bkey in ("auto_resegment", "auto_polish"):
+        if bkey in fields and isinstance(fields[bkey], bool):
+            settings[bkey] = fields[bkey]
     _write_json(SETTINGS_PATH, settings)
     return settings
 

@@ -133,11 +133,14 @@ def assign_speakers(
     info: dict | None = None,
     on_progress=None,
     should_stop=None,
+    on_live=None,
 ) -> bool:
     """给句子写入 Speaker 1/2/…，返回是否成功完成聚类。
 
     num_speakers: 用户指定的人数。None = 自动判断。
     info: 传入一个 dict 时，会写入诊断信息（audio_speakers = 整段音频判出的人数）。
+    on_live(labels_by_id, active_ids, done_count, total): 每句声纹向量算出后实时回调增量归组标签，
+         供正文逐句点亮说话人；最终全局聚类完成后仍以精确聚类结果为准。
     on_progress(frac, message): 0–1 子进度回调，逐步报告解码/加载模型/提取声纹/聚类进度，
          避免界面上进度条长时间停在一个点不动。
     should_stop(): 返回 True 时立即中断并返回 False（不写入半成品标签）。
@@ -181,17 +184,60 @@ def assign_speakers(
                 for s in sentences
             ]
             embs: list = [None] * total
+            protos: list = []          # 实时增量原型向量（只用于过程展示，最终由全局聚类校准）
+            proto_counts: list[int] = []
+            live_labels: dict[int, str] = {}
+            last_live_emit = [_time.monotonic()]
+            finished_indices: set[int] = set()
+            all_indices = [i for i in range(total)]
+
+            def _emit_live(force: bool = False) -> None:
+                if on_live is None:
+                    return
+                now = _time.monotonic()
+                if not force and done - (getattr(_emit_live, "_last_done", 0)) < 3 and now - last_live_emit[0] < 0.3:
+                    return
+                last_live_emit[0] = now
+                _emit_live._last_done = done  # type: ignore[attr-defined]
+                pending_ids = sorted(set(all_indices) - finished_indices)
+                active_ids = [str(sentences[i]["id"]) for i in pending_ids[:workers]]
+                labels_by_id = {str(sentences[i]["id"]): lab for i, lab in live_labels.items()}
+                try:
+                    on_live(labels_by_id, active_ids, done, total)
+                except Exception:
+                    pass
+
             pool = ThreadPoolExecutor(max_workers=workers)
             try:
                 futs = {pool.submit(_speaker_embedding, ext, pcm[a:b]): idx for idx, (a, b) in enumerate(spans)}
                 done = 0
                 for fut in as_completed(futs):
                     idx = futs[fut]
-                    embs[idx] = fut.result()
+                    vec = fut.result()
+                    embs[idx] = vec
                     done += 1
-                    if should_stop and should_stop():
-                        pool.shutdown(wait=False, cancel_futures=True)
-                        return False
+                    finished_indices.add(idx)
+                    norm = float(np.linalg.norm(vec)) if vec is not None else 0.0
+                    if norm > 1e-6:
+                        v = vec / norm
+                        best_k, best_sim = -1, -1.0
+                        for k, p in enumerate(protos):
+                            sim = float(np.dot(v, p))
+                            if sim > best_sim:
+                                best_sim, best_k = sim, k
+                        # 增量相似度阈值：与已有说话人原型相近即先归入该人，后续全局聚类再精确校准
+                        if best_k >= 0 and best_sim >= 0.62:
+                            n_k = proto_counts[best_k]
+                            merged = protos[best_k] * n_k + v
+                            merged_n = float(np.linalg.norm(merged))
+                            protos[best_k] = merged / merged_n if merged_n > 1e-8 else v
+                            proto_counts[best_k] = n_k + 1
+                            live_labels[idx] = f"Speaker {best_k + 1}"
+                        else:
+                            protos.append(v)
+                            proto_counts.append(1)
+                            live_labels[idx] = f"Speaker {len(protos)}"
+                    _emit_live(force=(done == total))
                     tick(done, 0.08, 0.68, "提取声纹特征")
             finally:
                 pool.shutdown(wait=True)

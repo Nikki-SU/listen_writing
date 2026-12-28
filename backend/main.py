@@ -142,7 +142,8 @@ _transcribing: set[str] = set()  # "project_id/recording_id"
 _cancel_requested: set[str] = set()
 _stopping_since: dict[str, float] = {}  # 首次点停止的时刻，用于二次点击强制结束界面等待
 _review_notes: dict[str, dict[str, str]] = {}     # 句 id -> AI 复查断句调整说明（内存，详情接口附加给前端）
-_review_checking: dict[str, tuple[int, int]] = {} # 当前正在复查的句子下标区间 [lo, hi)
+_review_checking: dict[str, tuple[int, int, str]] = {} # 当前正在后处理某批的 (lo, hi, kind)
+_live_speakers: dict[str, dict] = {}            # 声纹增量归组实时标签 {labels:{sid:label}, active:[sid], done, total}
 _deleted_sentence_ids: dict[str, set[str]] = {}   # 本次进程内已被用户删掉的句子 id，防后处理落盘把删句写回
 
 # 转写线程与用户编辑都会读改写 sentences.csv：串行化，避免边出边改时互相覆盖。
@@ -853,17 +854,25 @@ def _run_transcribe(
             )
             return
 
-        # ── 后处理第 2–4 步：声纹 / AI 复查断句 / 繁简（支持断点续跑）──
+        # ── 后处理第 2–5 步：声纹 / AI 合并断句 / AI 纠错 / 繁简（支持断点续跑）──
         _save_pipeline(
             project_id, recording_id,
-            stage="speaker", speaker_done=False, review_done=False, review_cursor=0,
+            stage="speaker", speaker_done=False,
+            reseg_done=False, reseg_init_total=len(sentences), reseg_pending_ids=[s["id"] for s in sentences],
+            polish_done=False, polish_cursor=0,
         )
         _review_notes.pop(key, None)
         storage._write_json(_review_notes_path(project_id, recording_id), {})
-        _run_postprocessing(
-            project_id, recording_id, sentences,
-            audio_path=audio_path, run_speaker=True, run_review=True, review_start=0,
-        )
+        try:
+            _run_postprocessing(
+                project_id, recording_id, sentences,
+                audio_path=audio_path, resume_mode=False,
+            )
+        except _CancelledStage:
+            storage.set_transcribe(
+                project_id, recording_id, "stopped", 80,
+                message="后处理已停止，已完成的部分已保存；点「继续转写」接着做。",
+            )
     except Exception as e:  # noqa: BLE001 - 转写失败要如实落盘
         storage.set_transcribe(project_id, recording_id, "error", 0, str(e))
     finally:
@@ -900,33 +909,62 @@ def _save_pipeline(project_id: str, recording_id: str, **fields) -> None:
     storage._write_json(_pipeline_path(project_id, recording_id), data)
 
 
-def _load_review_notes(project_id: str, recording_id: str) -> dict:
+def _load_review_notes(project_id: str, recording_id: str) -> dict[str, dict]:
+    """读取句子后处理标记：{sentence_id: {"kind": merge|polish|flag|zh|note, "note": 说明文字}}。
+
+    兼容旧版纯字符串格式。
+    """
     key = f"{project_id}/{recording_id}"
     if key in _review_notes:
         return _review_notes[key]
-    notes: dict[str, str] = {}
+    notes: dict[str, dict] = {}
     try:
         path = _review_notes_path(project_id, recording_id)
         if path.is_file():
             raw = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
-                notes = {str(k): str(v) for k, v in raw.items()}
+                for k, v in raw.items():
+                    if isinstance(v, dict):
+                        notes[str(k)] = {"kind": str(v.get("kind") or "note"), "note": str(v.get("note") or "")}
+                    else:
+                        notes[str(k)] = {"kind": "note", "note": str(v or "")}
     except Exception:
         pass
     _review_notes[key] = notes
     return notes
 
 
+def _assign_speakers_live(project_id: str, recording_id: str, audio_path: str, sentences: list[dict], **kw) -> bool:
+    """diarize.assign_speakers 的统一包装：自动把逐句实时增量声纹标签写入 _live_speakers 供详情接口下发。
+
+    全局聚类完成后由调用方落盘精确 speaker，详情接口不再下发临时标签。
+    """
+    key = f"{project_id}/{recording_id}"
+
+    def _on_live(labels_by_id: dict, active_ids: list, done: int, total: int) -> None:
+        _live_speakers[key] = {"labels": labels_by_id, "active": active_ids, "done": done, "total": total}
+
+    kw["on_live"] = _on_live
+    try:
+        return diarize.assign_speakers(audio_path, sentences, **kw)
+    finally:
+        _live_speakers.pop(key, None)
+
+
 class _CancelledStage(Exception):
     pass
 
 
-def _filter_deleted_sentences(project_id: str, recording_id: str, items: list[dict]) -> list[dict]:
-    """过滤掉本次进程内已被用户手动删掉的句子，避免后处理线程下一批写盘把删句写回。"""
-    dead = _deleted_sentence_ids.get(f"{project_id}/{recording_id}")
-    if not dead:
-        return items
-    return [s for s in items if str(s.get("id")) not in dead]
+def _write_notes_file(project_id: str, recording_id: str, notes_map: dict) -> None:
+    storage._write_json(_review_notes_path(project_id, recording_id), notes_map)
+
+
+def _persist_sentences(project_id: str, recording_id: str, items: list[dict]) -> None:
+    for i, s in enumerate(items):
+        s["index"] = i
+    with _sentence_io_lock:
+        storage.save_sentences(project_id, recording_id, items)
+        storage.save_transcript_md(project_id, recording_id, _sentences_to_markdown(items))
 
 
 def _run_postprocessing(
@@ -935,165 +973,368 @@ def _run_postprocessing(
     sentences: list[dict],
     *,
     audio_path: str,
-    run_speaker: bool,
-    run_review: bool,
-    review_start: int,
+    resume_mode: bool = False,
 ) -> bool:
-    """后处理第 2–4 步（支持从中间断点恢复），每阶段/每批完成即落盘。
+    """转写后处理：声纹 → AI 合并断句 → AI 纠错 → 按需繁简统一。
 
-    返回 True 表示全部跑完并提交 0.1 版本；False 表示用户中途停止（已做部分保留）。
+    原则（2026-12-28 用户明确）：
+    - 每一步都真实执行且在正文立即可见效果，不许让用户对着进度条干等；
+    - 合并断句直接复用手动「AI 整理断句」的同一引擎 llm.resegment_batch（已验证有效）；
+    - 自动纠错直接应用到正文并标出「已纠/存疑」，每批落盘，所有原始稿与中间稿各自独立成版本可恢复；
+    - 每步/每批游标写入 pipeline.json，中断/更新后点「继续转写」只续跑未完成部分。
+    返回 True 表示全部完成；False 表示中途停止或跳过（状态已写好）。
     """
     key = f"{project_id}/{recording_id}"
-
-    # ── 第 2 步：说话人识别（70–80）──
-    if run_speaker:
-        if key in _cancel_requested:
-            storage.set_transcribe(
-                project_id, recording_id, "stopped", P_TRANSCRIBE_END,
-                message=f"已在说话人识别前停止，保留已转出的 {len(sentences)} 句。",
-            )
-            return False
-        storage.set_transcribe(
-            project_id, recording_id, "postprocessing", P_TRANSCRIBE_END,
-            message="第 2 步 / 共 4 步：识别说话人…",
+    settings = storage.get_settings()
+    model = settings.get("llm_model") or llm.DEFAULT_LLM_MODEL
+    auto_reseg = settings.get("auto_resegment", True) is not False
+    auto_polish = settings.get("auto_polish", True) is not False
+    nick = settings["identity"]["nick"]
+    pl = _load_pipeline(project_id, recording_id) if resume_mode else {}
+    notes_map = _load_review_notes(project_id, recording_id) if resume_mode else {}
+    if not resume_mode:
+        _write_notes_file(project_id, recording_id, {})
+        # 先把未整理的原始转写稿独立存成一个版本，后续声纹/合并/纠错各自再提交新版本，绝不覆盖原稿。
+        storage.commit_version(
+            project_id, recording_id, sentences, [],
+            message="初始转写（未整理原稿）",
+            author_nick=nick, redactions=storage.get_redactions(project_id, recording_id),
         )
+
+    summary_parts: list[str] = []
+
+    # ── 第 2 步 / 共 5 步：说话人识别（70–76）──
+    speaker_done = bool(pl.get("speaker_done")) if resume_mode else False
+    if not speaker_done:
+        if key in _cancel_requested:
+            storage.set_transcribe(project_id, recording_id, "stopped", P_TRANSCRIBE_END,
+                                   message=f"已在说话人识别前停止，保留已转出的 {len(sentences)} 句。")
+            return False
+        storage.set_transcribe(project_id, recording_id, "postprocessing", P_TRANSCRIBE_END,
+                               message="第 2 步 / 共 5 步：识别说话人（逐句提取声纹并归组）…")
         last_diar = [-1, 0.0]
 
         def _diar_progress(frac: float, text: str) -> None:
-            overall = int(P_TRANSCRIBE_END + (P_SPEAKER_END - P_TRANSCRIBE_END) * frac)
+            overall = int(70 + 6 * frac)
             now = time.monotonic()
-            if overall != last_diar[0] or now - last_diar[1] >= 0.5:
-                last_diar[0] = overall
-                last_diar[1] = now
-                storage.set_transcribe(
-                    project_id, recording_id, "postprocessing", overall,
-                    message=f"第 2 步 / 共 4 步：{text}",
-                )
+            if overall != last_diar[0] or now - last_diar[1] >= 0.4:
+                last_diar[0], last_diar[1] = overall, now
+                storage.set_transcribe(project_id, recording_id, "postprocessing", overall,
+                                       message=f"第 2 步 / 共 5 步：{text}")
 
-        diarize.assign_speakers(
-            audio_path, sentences,
+        _assign_speakers_live(
+            project_id, recording_id, audio_path, sentences,
             on_progress=_diar_progress,
             should_stop=lambda: key in _cancel_requested,
         )
+
         if key in _cancel_requested:
-            with _sentence_io_lock:
-                storage.save_sentences(project_id, recording_id, sentences)
+            storage.set_transcribe(project_id, recording_id, "stopped", 72,
+                                   message=f"已在说话人识别阶段停止，保留已转出的 {len(sentences)} 句。")
+            return False
+        spk_names = sorted({str(s.get("speaker")) for s in sentences if s.get("speaker")})
+        if spk_names:
+            _persist_sentences(project_id, recording_id, sentences)
+            diff_spk = [{"sentence_id": s["id"], "index": i, "op": "update",
+                         "before": {**_sentence_snapshot(s), "speaker": ""}, "after": _sentence_snapshot(s)}
+                        for i, s in enumerate(sentences) if s.get("speaker")]
+            storage.commit_version(project_id, recording_id, sentences, diff_spk,
+                                   message=f"说话人识别完成（{len(spk_names)} 人）", author_nick=nick,
+                                   redactions=storage.get_redactions(project_id, recording_id))
+            summary_parts.append(f"识别出 {len(spk_names)} 位说话人")
+        _save_pipeline(project_id, recording_id, speaker_done=True, stage="reseg")
+    else:
+        summary_parts.append(f"保留已有说话人标签（{len({s.get('speaker') for s in sentences if s.get('speaker')})} 位）")
+
+    # ── 第 3 步 / 共 5 步：AI 合并断句（76–86，与手动同一引擎）──
+    reseg_done = bool(pl.get("reseg_done")) if resume_mode else False
+    total_orig = int(pl.get("reseg_total") or len(sentences)) if resume_mode else len(sentences)
+    merged_saved = 0
+
+    if not reseg_done and auto_reseg and len(sentences) >= 4 and llm.runtime_available():
+        # 恢复时从磁盘句子中切出「已整理好的前缀 done_out」与「尚未送模型的 pending」
+        if resume_mode and pl.get("reseg_pending_ids"):
+            pending_ids = {str(x) for x in pl["reseg_pending_ids"]}
+            pos = next((i for i, s in enumerate(sentences) if str(s.get("id")) in pending_ids), len(sentences))
+            done_out = [dict(s) for s in sentences[:pos]]
+            pending = [s for s in sentences[pos:] if str(s.get("id")) in pending_ids]
+            done_out_all = done_out
+        else:
+            done_out = []
+            pending = [dict(s) for s in sentences]
+        done_out_all = done_out
+
+        reseg_batch_size = max(10, min(16, int(getattr(llm, "RESEGMENT_BATCH", 60) // 4) or 12))
+        # 用原始 fragment 数衡量已消费量：初始片段总数 - 剩余未处理碎片数
+        # 初始片段总数 = reseg_total（记录初始碎片总数，不用合并后的句数）
+        init_frag_total = int(pl.get("reseg_init_total") or total_orig) if resume_mode else total_orig
+        _save_pipeline(project_id, recording_id, reseg_init_total=init_frag_total)
+
+        # 多批并发（推理池所有 worker 同时各跑一批），但严格按批次顺序落盘与推进游标：
+        # 既不串行干等浪费 CPU，又保证断点游标永远对应连续已完成的前缀。
+        from concurrent.futures import ThreadPoolExecutor
+        import llm_pool
+        window = max(1, llm_pool.pool_size())
+        batch_list = [pending[i:i + reseg_batch_size] for i in range(0, len(pending), reseg_batch_size)]
+        already_consumed_base = init_frag_total - sum(len(b) for b in batch_list)
+        futures: dict = {}
+        next_submit = 0
+        next_commit = 0
+        consumed_acc = already_consumed_base
+        executor = ThreadPoolExecutor(max_workers=window)
+        stopped_mid = False
+        try:
+            while next_commit < len(batch_list):
+                if key in _cancel_requested:
+                    stopped_mid = True
+                    break
+                while next_submit < len(batch_list) and (next_submit - next_commit) < window:
+                    b = batch_list[next_submit]
+                    futures[next_submit] = executor.submit(
+                        llm.resegment_batch, b, model,
+                        should_stop=lambda: key in _cancel_requested,
+                        start=already_consumed_base + sum(len(batch_list[j]) for j in range(next_submit)),
+                    )
+                    next_submit += 1
+                win_items_est = sum(len(batch_list[j]) for j in range(next_commit, min(next_submit, next_commit + window)))
+                lo_now = len(done_out)
+                _review_checking[key] = (lo_now, lo_now + max(1, min(win_items_est, reseg_batch_size * window)), "reseg")
+
+                fut = futures.pop(next_commit)
+                try:
+                    out_batch = fut.result()
+                except Exception as e:  # noqa: BLE001
+                    if key in _cancel_requested:
+                        stopped_mid = True
+                        break
+                    # 单批异常（含模型解析异常）走规则兜底合并该批，不让整步崩掉
+                    print(f"[后处理] 第 {next_commit + 1} 批合并断句异常，启用规则合并兜底：{e}", flush=True)
+                    out_batch = llm._rule_merge_run(batch_list[next_commit])
+                batch = batch_list[next_commit]
+                for item in out_batch:
+                    srcs = item.get("source_ids") or []
+                    if len(srcs) > 1:
+                        src_set = set(srcs)
+                        orig_concat = "".join(str(x.get("text") or "") for x in batch if str(x.get("id")) in src_set)
+                        notes_map[str(item["id"])] = {
+                            "kind": "merge",
+                            "note": f"AI 合并了 {len(srcs)} 句碎片。合并前：{orig_concat}",
+                        }
+                done_out.extend(out_batch)
+                pending = pending[len(batch):]
+                consumed_acc += len(batch)
+                current = done_out + pending
+                _persist_sentences(project_id, recording_id, current)
+                valid_ids_now = {s["id"] for s in current}
+                notes_map = {k: v for k, v in notes_map.items() if k in valid_ids_now}
+                _write_notes_file(project_id, recording_id, notes_map)
+                _save_pipeline(project_id, recording_id, reseg_pending_ids=[s["id"] for s in pending])
+                overall = int(76 + 10 * (consumed_acc / max(1, init_frag_total)))
+                storage.set_transcribe(
+                    project_id, recording_id, "postprocessing", overall,
+                    message=(f"第 3 步 / 共 5 步：AI 合并断句（已处理 {consumed_acc}/{init_frag_total} 句"
+                             f" · 已合并减少 {init_frag_total - (len(done_out) + len(pending))} 句）"),
+                )
+                next_commit += 1
+        finally:
+            executor.shutdown(wait=False, cancel_futures=True)
+        if key in _cancel_requested:
+            stopped_mid = True
+
+        current = done_out + pending
+        _persist_sentences(project_id, recording_id, current)
+        if stopped_mid:
             storage.set_transcribe(
-                project_id, recording_id, "stopped", P_SPEAKER_END,
-                message=f"已在说话人识别阶段停止，保留已转出的 {len(sentences)} 句。",
+                project_id, recording_id, "stopped", 82,
+                message="已在合并断句阶段停止，已整理的部分已保存；点「继续转写」从这里接着整理。",
             )
+            _review_checking.pop(key, None)
+            _save_pipeline(project_id, recording_id, reseg_pending_ids=[s["id"] for s in pending])
             return False
 
-        # 声纹一完成立即落盘 + 写 speaker_done=True：下次续跑绝不重跑这一步
-        sentences = _filter_deleted_sentences(project_id, recording_id, sentences)
-        with _sentence_io_lock:
-            storage.save_sentences(project_id, recording_id, sentences)
-            storage.save_transcript_md(project_id, recording_id, _sentences_to_markdown(sentences))
-    _save_pipeline(
-        project_id, recording_id,
-        stage="review", speaker_done=True, review_done=False, review_cursor=review_start,
-    )
-
-    # ── 第 3 步：AI 复查断句（80–98，逐批实时应用、游标落盘）──
-    total_review = max(1, len(sentences))
-    resume_from = max(0, min(int(review_start or 0), total_review)) if run_review else total_review
-    notes_map = _load_review_notes(project_id, recording_id)
-    _review_checking[key] = (resume_from, min(resume_from + llm.REVIEW_BATCH, len(sentences)))
-    start_progress = int(P_SPEAKER_END + (P_REVIEW_END - P_SPEAKER_END) * (resume_from / total_review)) if run_review else P_SPEAKER_END
-    storage.set_transcribe(
-        project_id, recording_id, "postprocessing", start_progress,
-        message=(
-            f"第 3 步 / 共 4 步：AI 复查断句"
-            f"（已检查 {resume_from}/{total_review} 句 · 已修正 {len(notes_map)} 句）"
-            + ("，从断点接着查" if resume_from > 0 and run_review else "")
-        ),
-    )
-
-    def _on_review_batch(current: list[dict], cursor: int, total: int, notes: dict[str, str]) -> None:
-        nonlocal sentences
-        current = _filter_deleted_sentences(project_id, recording_id, current)
+        after_count = len(current)
+        if after_count < init_frag_total:
+            diff_m = []
+            for i, s in enumerate(current):
+                note_info = notes_map.get(str(s["id"]))
+                if note_info and note_info.get("kind") == "merge":
+                    raw_before = note_info["note"].split("合并前：", 1)[-1]
+                    diff_m.append({
+                        "sentence_id": s["id"], "index": i, "op": "merge",
+                        "before": {**_sentence_snapshot(s), "text": raw_before},
+                        "after": _sentence_snapshot(s),
+                    })
+            if diff_m:
+                storage.commit_version(
+                    project_id, recording_id, current, diff_m,
+                    message=f"AI 合并断句：{init_frag_total} 句 → {after_count} 句", author_nick=nick,
+                    redactions=storage.get_redactions(project_id, recording_id),
+                )
+            summary_parts.append(f"断句合并 {init_frag_total}→{after_count} 句")
+        else:
+            summary_parts.append(f"断句已检查（{init_frag_total} 句无需再并）")
+        _persist_sentences(project_id, recording_id, current)
         sentences = current
-        if notes:
-            notes_map.update(notes)
-            storage._write_json(_review_notes_path(project_id, recording_id), notes_map)
-        _save_pipeline(project_id, recording_id, review_cursor=cursor, review_total=total)
-        next_end = min(cursor + llm.REVIEW_BATCH, len(current))
-        _review_checking[key] = (cursor, next_end)
-        frac = min(1.0, cursor / max(1, total))
-        overall = int(P_SPEAKER_END + (P_REVIEW_END - P_SPEAKER_END) * frac)
-        storage.set_transcribe(
-            project_id, recording_id, "postprocessing", overall,
-            message=(
-                f"第 3 步 / 共 4 步：AI 复查断句"
-                f"（已检查 {min(cursor, total)}/{total} 句 · 已修正 {len(notes_map)} 句）"
-            ),
-        )
-        with _sentence_io_lock:
-            storage.save_sentences(project_id, recording_id, current)
-            storage.save_transcript_md(project_id, recording_id, _sentences_to_markdown(current))
+        _save_pipeline(project_id, recording_id, reseg_done=True, reseg_pending_ids=[], stage="polish")
+        _review_checking.pop(key, None)
         if key in _cancel_requested:
-            raise _CancelledStage()
+            storage.set_transcribe(project_id, recording_id, "stopped", 86,
+                                   message="已在合并断句阶段停止，已整理的部分已保存；点「继续转写」接着做后面的步骤。")
+            return False
+    elif not reseg_done:
+        reason = "设置中已关闭自动整理断句" if not auto_reseg else "本地 AI 运行时不可用，已跳过 AI 合并断句"
+        summary_parts.append(reason)
+        _save_pipeline(project_id, recording_id, reseg_done=True, stage="polish")
 
-    try:
-        if run_review and llm.runtime_available() and len(sentences) >= 4:
-            sentences = _filter_deleted_sentences(
-                project_id, recording_id,
-                llm.review_segmentation(
-                sentences,
-                storage.get_settings().get("llm_model"),
-                should_stop=lambda: key in _cancel_requested,
-                on_batch=_on_review_batch,
-                start_index=resume_from,
-            ))
-            print(f"[AI] 复查断句完成（本次从 {resume_from} 续跑）：{len(sentences)} 句", flush=True)
-    except (llm.Cancelled, _CancelledStage):
-        _review_checking.pop(key, None)
+    # ── 第 4 步 / 共 5 步：AI 纠错（86–97，高置信修改直接写入正文并标注）──
+    polish_done = bool(pl.get("polish_done")) if resume_mode else False
+    if not polish_done and auto_polish and len(sentences) >= 2 and llm.runtime_available():
+        # 保证每句 text 非空，polish 内部切片下标与 current 一致
+        non_empty_all = [s for s in sentences if str(s.get("text") or "").strip()]
+        by_id = {str(s["id"]): s for s in non_empty_all}
+        resume_cur = max(0, min(int(pl.get("polish_cursor") or 0), len(non_empty_all))) if resume_mode else 0
+        state = {"handled": 0, "applied": 0, "flagged": 0, "cursor": resume_cur}
+        polish_diff: list[dict] = []
+
+        _review_checking[key] = (resume_cur, min(resume_cur + llm.POLISH_BATCH, len(non_empty_all)), "polish")
         storage.set_transcribe(
-            project_id, recording_id, "stopped", P_REVIEW_END,
-            message=f"已在 AI 复查阶段停止（已完成部分已保存，再点「继续转写」从这里接着查）。保留 {len(sentences)} 句。",
+            project_id, recording_id, "postprocessing", int(86 + 11 * resume_cur / max(1, len(non_empty_all))),
+            message=f"第 4 步 / 共 5 步：AI 纠错（正在并行检查第 {resume_cur + 1} 句起…）",
         )
-        return False
-    except Exception as e:  # noqa: BLE001
-        print(f"[AI] 复查断句跳过：{e}", flush=True)
-    finally:
+        from concurrent.futures import ThreadPoolExecutor
+        import llm_pool
+        p_window = max(1, llm_pool.pool_size())
+        polish_bs = 10  # 10 句/批：首批约 20–40s 即可在正文看到第一批纠错改动
+        p_batches = [non_empty_all[i:i + polish_bs] for i in range(resume_cur, len(non_empty_all), polish_bs)]
+        p_futures: dict = {}
+        p_submit = 0
+        p_commit = 0
+        cur_pos = resume_cur
+        p_exec = ThreadPoolExecutor(max_workers=p_window)
+        try:
+            while p_commit < len(p_batches):
+                if key in _cancel_requested:
+                    break
+                while p_submit < len(p_batches) and (p_submit - p_commit) < p_window:
+                    b = p_batches[p_submit]
+                    b_start = cur_pos + (p_submit - p_commit) * polish_bs
+                    p_futures[p_submit] = p_exec.submit(
+                        llm.polish_batch, b, model,
+                        should_stop=lambda: key in _cancel_requested,
+                        start=b_start,
+                    )
+                    p_submit += 1
+                try:
+                    sugs = p_futures.pop(p_commit).result()
+                except Exception as e:  # noqa: BLE001
+                    if key in _cancel_requested:
+                        break
+                    print(f"[后处理] 第 {p_commit + 1} 批纠错跳过：{e}", flush=True)
+                    sugs = []
+                batch_items = p_batches[p_commit]
+                batch_id_set = {str(s["id"]) for s in batch_items}
+                changed_here: set[str] = set()
+                for sug in sugs:
+                    sid = str(sug.get("sentence_id") or "")
+                    if sid not in batch_id_set:
+                        continue
+                    target = by_id.get(sid)
+                    if target is None:
+                        continue
+                    if sug.get("kind") == "change":
+                        before_t, after_t = str(sug.get("before") or ""), str(sug.get("after") or "")
+                        if after_t and after_t != target.get("text"):
+                            old_snap = _sentence_snapshot(target)
+                            target["text"] = after_t
+                            notes_map[sid] = {"kind": "polish", "note": f"AI 自动纠错（已写入正文）。原文：{before_t}"}
+                            polish_diff.append({
+                                "sentence_id": sid, "index": int(target.get("index", 0)), "op": "polish",
+                                "before": old_snap, "after": _sentence_snapshot(target),
+                            })
+                            state["applied"] += 1
+                            changed_here.add(sid)
+                    if sug.get("kind") == "flag" and sid not in changed_here:
+                        existing = notes_map.get(sid)
+                        reason_t = str(sug.get("reason") or "AI 认为这句可能有听错但不确定，请人工核对")
+                        if existing and existing.get("kind") == "polish":
+                            notes_map[sid] = {"kind": "polish", "note": existing["note"] + "；另存疑：" + reason_t}
+                        else:
+                            notes_map[sid] = {"kind": "flag", "note": reason_t}
+                            state["flagged"] += 1
+
+                cur_pos = min(cur_pos + len(batch_items), len(non_empty_all))
+                _review_checking[key] = (cur_pos, min(cur_pos + polish_bs * p_window, len(non_empty_all)), "polish")
+                storage.set_transcribe(
+                    project_id, recording_id, "postprocessing", int(86 + 11 * (cur_pos / max(1, len(non_empty_all)))),
+                    message=(f"第 4 步 / 共 5 步：AI 纠错（已检查 {cur_pos}/{len(non_empty_all)} 句"
+                             f" · 已自动改正 {state['applied']} 句 · 标存疑 {state['flagged']} 句）"),
+                )
+                _write_notes_file(project_id, recording_id, notes_map)
+                _persist_sentences(project_id, recording_id, non_empty_all)
+                _save_pipeline(project_id, recording_id, polish_cursor=cur_pos)
+                p_commit += 1
+        finally:
+            p_exec.shutdown(wait=False, cancel_futures=True)
         _review_checking.pop(key, None)
+        if polish_diff:
+            storage.commit_version(
+                project_id, recording_id, non_empty_all, polish_diff,
+                message=f"AI 纠错：自动改正 {state['applied']} 句，标出存疑 {state['flagged']} 句",
+                author_nick=nick, redactions=storage.get_redactions(project_id, recording_id),
+            )
+        sentences = non_empty_all
+        if key in _cancel_requested:
+            storage.set_transcribe(project_id, recording_id, "stopped", 97,
+                                   message=f"已在 AI 纠错阶段停止（已自动改正 {state['applied']} 句已保存）；点「继续转写」接着做。")
+            return False
+        summary_parts.append(f"纠错自动改 {state['applied']} 句" + (f"、标存疑 {state['flagged']} 句" if state['flagged'] else ""))
+        _save_pipeline(project_id, recording_id, polish_done=True, stage="zh")
+    elif not polish_done:
+        summary_parts.append("设置已关闭自动纠错" if not auto_polish else "本地 AI 运行时不可用，跳过 AI 纠错")
+        _save_pipeline(project_id, recording_id, polish_done=True, stage="zh")
 
-    _save_pipeline(project_id, recording_id, stage="zh", speaker_done=True, review_done=True)
+    # ── 第 5 步 / 共 5 步：繁简统一（97–100，按需执行，无需转换则明说）──
+    zh_style = str(settings.get("zh_style") or "simplified").lower()
+    need_zh = (
+        any(zh_table.has_simplified_only(s.get("text") or "") for s in sentences)
+        if zh_style == "traditional" else
+        any(zh_table.has_traditional(s.get("text") or "") for s in sentences)
+    )
+    storage.set_transcribe(project_id, recording_id, "postprocessing", 98,
+                           message="第 5 步 / 共 5 步：检查并统一繁简字形…")
+    if need_zh:
+        converted = _apply_zh_style(sentences)
+        diff_zh = []
+        for i, (old_s, new_s) in enumerate(zip(sentences, converted)):
+            if old_s.get("text") != new_s.get("text"):
+                notes_map[str(new_s["id"])] = {"kind": "zh", "note": f"繁简转换前：{old_s.get('text')}"}
+                diff_zh.append({"sentence_id": new_s["id"], "index": i, "op": "zh",
+                                "before": _sentence_snapshot(old_s), "after": _sentence_snapshot(new_s)})
+        sentences = converted
+        _write_notes_file(project_id, recording_id, notes_map)
+        _persist_sentences(project_id, recording_id, sentences)
+        if diff_zh:
+            storage.commit_version(
+                project_id, recording_id, sentences, diff_zh,
+                message=f"统一繁简：修正 {len(diff_zh)} 句", author_nick=nick,
+                redactions=storage.get_redactions(project_id, recording_id),
+            )
+        summary_parts.append(f"繁简修正 {len(diff_zh)} 句")
+    else:
+        storage.set_transcribe(project_id, recording_id, "postprocessing", 99,
+                               message="第 5 步 / 共 5 步：全文已是目标用字，无需繁简转换")
+        time.sleep(0.4)
+        summary_parts.append("字形无需转换")
 
-    # ── 第 4 步：繁简统一 + 提交版本（98–100）──
-    storage.set_transcribe(
-        project_id, recording_id, "postprocessing", P_REVIEW_END,
-        message="第 4 步 / 共 4 步：统一繁简…",
-    )
-    sentences = _apply_zh_style(_filter_deleted_sentences(project_id, recording_id, sentences))
-    storage.save_sentences(project_id, recording_id, sentences)
-    storage.save_transcript_md(project_id, recording_id, _sentences_to_markdown(sentences))
-    storage.save_version(project_id, recording_id, 0, 1, {
-        "recording_id": recording_id,
-        "version": "0.1",
-        "stage": 0,
-        "seq": 1,
-        "parent": "",
-        "author_nick": storage.get_settings()["identity"]["nick"],
-        "timestamp": storage.now_iso(),
-        "message": "初始转写",
-        "diff": [],
-        "sentences": sentences,
-        "redactions": [],
-    })
-    duration = _probe_duration_sec(audio_path) if audio_path else 0
-    storage.update_recording(
-        project_id, recording_id,
-        duration_sec=duration,
-        version={"stage": 0, "seq": 1, "current": "0.1"},
-    )
-    _save_pipeline(project_id, recording_id, stage="done", speaker_done=True, review_done=True)
-    storage.set_transcribe(project_id, recording_id, "done", 100)
+    _review_checking.pop(key, None)
+    _save_pipeline(project_id, recording_id, stage="done", speaker_done=True, reseg_done=True, polish_done=True)
+    final_msg = "全部完成：" + " · ".join(summary_parts) if summary_parts else "转写完成"
+    storage.set_transcribe(project_id, recording_id, "done", 100, message=final_msg)
     return True
 
 
 def _run_postprocess_resume(project_id: str, recording_id: str) -> None:
-    """后处理中断后的断点续跑线程：绝不重新加载 ASR 或重转音频，只从断掉的步骤/游标继续。"""
+    """后处理断点续跑：绝不重载 ASR、不重转音频，只从未完成的步骤和游标继续。"""
     key = f"{project_id}/{recording_id}"
     with _transcribe_lock:
         if key in _transcribing:
@@ -1105,19 +1346,7 @@ def _run_postprocess_resume(project_id: str, recording_id: str) -> None:
         audio_path = recording.get("audio_path") or ""
         with _sentence_io_lock:
             sentences = storage.load_sentences(project_id, recording_id)
-        pl = _load_pipeline(project_id, recording_id)
-        # 兼容旧版无 pipeline.json 的录音：句子里已有 speaker 就视为声纹已完成
-        has_speaker = any(s.get("speaker") for s in sentences)
-        speaker_done = bool(pl.get("speaker_done")) or has_speaker
-        review_done = bool(pl.get("review_done"))
-        review_cursor = int(pl.get("review_cursor") or 0) if (speaker_done and not review_done) else 0
-        _run_postprocessing(
-            project_id, recording_id, sentences,
-            audio_path=audio_path,
-            run_speaker=not speaker_done,
-            run_review=not review_done,
-            review_start=review_cursor,
-        )
+        _run_postprocessing(project_id, recording_id, sentences, audio_path=audio_path, resume_mode=True)
     except Exception as e:  # noqa: BLE001
         storage.set_transcribe(project_id, recording_id, "error", 0, str(e))
     finally:
@@ -1126,9 +1355,6 @@ def _run_postprocess_resume(project_id: str, recording_id: str) -> None:
             _cancel_requested.discard(key)
             _stopping_since.pop(key, None)
 
-
-def run_review_needed(pl: dict, speaker_done: bool, review_done: bool) -> bool:
-    return speaker_done and not review_done
 
 def _replace_transcript(
     project_id: str,
@@ -1249,8 +1475,8 @@ def _replace_transcript(
                     message=f"重新转写 · {text}",
                 )
 
-        diarize.assign_speakers(
-            audio_path, collected,
+        _assign_speakers_live(
+            project_id, recording_id, audio_path, collected,
             on_progress=_diar_progress2,
             should_stop=lambda: key in _cancel_requested,
         )
@@ -1800,15 +2026,26 @@ class Handler(BaseHTTPRequestHandler):
             rkey = f"{project_id}/{recording_id}"
             notes_map = _load_review_notes(project_id, recording_id)
             rng = _review_checking.get(rkey)
-            if notes_map or rng:
-                lo, hi = rng or (-1, -1)
+            live_spk = _live_speakers.get(rkey)
+            if notes_map or rng or live_spk:
+                lo, hi, ck_kind = rng if rng else (-1, -1, "")
+                live_labels = (live_spk or {}).get("labels") or {}
+                live_active = set((live_spk or {}).get("active") or [])
                 enriched = []
                 for idx, item in enumerate(sentences):
                     item2 = dict(item)
-                    if item["id"] in notes_map:
-                        item2["review_note"] = notes_map[item["id"]]
+                    note_entry = notes_map.get(item["id"])
+                    if note_entry:
+                        item2["review_note"] = note_entry.get("note", "")
+                        item2["review_kind"] = note_entry.get("kind", "note")
                     if lo <= idx < hi:
                         item2["review_checking"] = True
+                        item2["review_checking_kind"] = ck_kind
+                    if live_spk and not item.get("speaker") and item["id"] in live_labels:
+                        item2["speaker"] = live_labels[item["id"]]
+                        item2["speaker_live"] = True
+                    if live_spk and item["id"] in live_active and not item.get("speaker"):
+                        item2["speaker_checking"] = True
                     enriched.append(item2)
                 sentences = enriched
             self._send_json({
@@ -2216,7 +2453,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         # 整段音频到手后再跑一次全量聚类：实时阶段是边录边估的标签，
         # 到这里用完整音频复核，最终稿的说话人划分与「上传录音」走同一套算法。
-        diarize.assign_speakers(wav_path, sentences)
+        _assign_speakers_live(project_id, recording_id, wav_path, sentences)
         storage.save_sentences(project_id, recording_id, sentences)
         storage.save_transcript_md(project_id, recording_id, _sentences_to_markdown(sentences))
         storage.save_version(project_id, recording_id, 0, 1, {
@@ -2353,7 +2590,7 @@ class Handler(BaseHTTPRequestHandler):
         # 后处理阶段（声纹 / AI 复查断句）中断：绝不退回第 1 步重载 ASR 或从头重跑第 2 步，
         # 直接走断点续跑（按 pipeline.json 决定接着做哪一步、复查从哪个游标开始）。
         pl = _load_pipeline(project_id, recording_id)
-        post_stage = pl.get("stage") in ("speaker", "review", "zh") and pl.get("stage") != "done"
+        post_stage = pl.get("stage") in ("speaker", "reseg", "polish", "review", "zh") and pl.get("stage") != "done"
         cur_prog = int((recording.get("transcribe") or {}).get("progress") or 0)
         if existing and (post_stage or cur_prog >= P_TRANSCRIBE_END):
             storage.set_transcribe(
@@ -2900,8 +3137,8 @@ class Handler(BaseHTTPRequestHandler):
 
         before = [_sentence_snapshot(s) for s in sentences]
         diar_info: dict = {}
-        if not diarize.assign_speakers(
-            audio_path, sentences, num_speakers=num_speakers, info=diar_info
+        if not _assign_speakers_live(
+            project_id, recording_id, audio_path, sentences, num_speakers=num_speakers, info=diar_info
         ):
             self._send_json({
                 "error": "声纹模型还没下载，无法识别说话人。到设置里下载「说话人声纹（CAM++）」。"

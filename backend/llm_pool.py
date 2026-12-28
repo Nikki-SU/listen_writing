@@ -30,7 +30,7 @@ _INITED = False
 
 
 def pool_size() -> int:
-    """并发 worker 数：按物理内存定，最少 2 路保证能并行。"""
+    """并发 worker 数：同时受物理内存与 CPU 核数约束，避免开一堆只有 2 线程的慢 worker。"""
     try:
         import preload
         gb = preload.total_ram_gb()
@@ -39,17 +39,16 @@ def pool_size() -> int:
     env = os.environ.get("LISTEN_WRITING_LLM_WORKERS")
     if env and env.isdigit():
         return max(1, int(env))
-    if gb < 24:
-        return 2
-    if gb < 48:
-        return 3
-    return 4
+    cpus = os.cpu_count() or 4
+    by_ram = 2 if gb < 24 else (3 if gb < 48 else 4)
+    by_cpu = max(1, min(4, cpus // 4))
+    return max(1, min(by_ram, by_cpu))
 
 
 def worker_threads(n_workers: int) -> int:
-    """每个 worker 的 CPU 线程数：按 worker 数平分核心，避免多份实例互相抢核。"""
+    """每个 worker 的 CPU 线程数：每 worker 至少 4 线程保证单任务速度，多 worker 平分核心。"""
     cpus = os.cpu_count() or 4
-    return max(2, cpus // max(1, n_workers))
+    return max(4, cpus // max(1, n_workers))
 
 
 # ---------------------------------------------------------------------------
@@ -140,7 +139,7 @@ def _worker_main(conn, n_threads: int, data_root: str, parent_pid: int) -> None:
                     engine = eng
                 last_parent_check = time.time()
                 for piece in engine.create_chat_completion(
-                    messages=msg["messages"], stream=True, **msg.get("kwargs", {}),
+                    messages=msg["messages"], stream=True, **(msg.get("kwargs") or {}),
                 ):
                     now = time.time()
                     if now - last_parent_check >= 1.0:

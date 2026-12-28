@@ -15,13 +15,15 @@ export default function SpeakerTag({
   onClick,
   title,
   pending,
+  pendingText = '提取中',
 }: {
   speaker?: string
   order: string[]
   onClick?: (e: MouseEvent<HTMLButtonElement>) => void
   title?: string
-  /** 正在声纹识别且该句还没出标签：显示「识别中」微闪胶囊，而不是灰扑扑的「未标注」 */
+  /** 该句正在提取声纹向量：显示微闪「提取中」，算出向量后立即替换为彩色说话人标签 */
   pending?: boolean
+  pendingText?: string
 }) {
   const isPending = Boolean(pending && !speaker)
   const tone = speaker ? speakerColor(speaker, order) : null
@@ -37,7 +39,7 @@ export default function SpeakerTag({
     cursor: onClick ? 'pointer' : 'default',
     animation: isPending ? 'diag-blink 1s ease-in-out infinite' : undefined,
   }
-  const label = speaker || (isPending ? '声纹识别中' : '未标注')
+  const label = speaker || (isPending ? pendingText : '未标注')
   if (onClick) {
     return <button type="button" onClick={onClick} title={title} style={style}>{label}</button>
   }

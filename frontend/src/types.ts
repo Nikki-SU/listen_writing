@@ -65,10 +65,18 @@ export type Sentence = {
   start_ms: number
   end_ms: number
   speaker: string
-  /** AI 复查断句标记（仅详情接口附加，不入 CSV）：调整原因说明 */
+  /** 后处理标记（仅详情接口附加，不入 CSV）：说明文字（合并原文/纠错原文/存疑原因） */
   review_note?: string
-  /** AI 复查断句标记：该句正处于当前批次检查范围内 */
+  /** 后处理标记种类：merge=已合并 / polish=已纠 / flag=存疑 / zh=繁转简 */
+  review_kind?: string
+  /** 该句正处于当前批次后处理范围内 */
   review_checking?: boolean
+  /** 当前批次处理类型：reseg=合并断句 / polish=纠错 */
+  review_checking_kind?: string
+  /** 声纹全局聚类未完成前下发的实时增量归组标签 */
+  speaker_live?: boolean
+  /** 该句正在提取声纹向量（只有当前正在算的几句闪烁，已算出的立即亮彩色标签） */
+  speaker_checking?: boolean
 }
 
 export type RecordingDetail = {
@@ -318,6 +326,10 @@ export type AppSettings = {
   llm_model: string
   /** 默认 simplified：ASR 常输出繁体，大陆用户不需要；但允许保留原文。 */
   zh_style?: ZhStyle
+  /** 转写完成后自动 AI 合并断句（默认开） */
+  auto_resegment?: boolean
+  /** 转写完成后自动 AI 纠错并写入正文、标注可回查（默认开） */
+  auto_polish?: boolean
 }
 
 export type ModelOption = {

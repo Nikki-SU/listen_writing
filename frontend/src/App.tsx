@@ -2228,11 +2228,8 @@ function TranscriptPanel({
     ...new Set([...localSentences.map((s) => s.speaker).filter(Boolean), ...roster]),
   ] as string[]
 
-  // 声纹识别进行中（自动后处理第 2 步或手动重新识别）：正文逐句标签显示「声纹识别中」，
-  // 声纹一落盘立刻被真实的彩色 Speaker 标签替换，不再只有顶部进度条在动。
-  const speakerStageActive =
-    (transcribe.status === 'postprocessing' && (transcribe.message || '').includes('第 2 步')) ||
-    detectingSpeakers
+  // 声纹标签由后端实时增量归组下发（speaker_live 彩色标签 + speaker_checking 仅当前几句闪烁），
+  // 不再给全文所有句子统一刷一个无差别的「声纹识别中」。
 
   /** 从当前选区取出句子内的字符区间（只统计文字，不含任何按钮）。 */
   function selectionRange(s: Sentence): { start: number; end: number } | null {
@@ -3176,8 +3173,15 @@ function TranscriptPanel({
                           style={{ width: 16, height: 16, margin: '3px 2px 0 0', flexShrink: 0, accentColor: 'var(--danger)', cursor: 'pointer' }}
                         />
                       ) : undefined}
-                      speakerTitle={speakerStageActive ? '正在识别这句话是谁说的…' : '点一下换下一位发言人；Shift + 点击把这一整段同标签的句子一起换'}
-                      speakerPending={speakerStageActive}
+                      speakerTitle={
+                        s.speaker_live
+                          ? '声纹实时归组（全部识别完成后会自动校准为最终 Speaker 编号）'
+                          : s.speaker_checking
+                            ? '正在为这一句提取声纹…'
+                            : '点一下换下一位发言人；Shift + 点击把这一整段同标签的句子一起换'
+                      }
+                      speakerPending={Boolean(s.speaker_checking)}
+                      speakerPendingText="提取中"
                       badge={
                         s.review_checking ? (
                           <span
@@ -3188,18 +3192,21 @@ function TranscriptPanel({
                               animation: 'diag-blink 1s ease-in-out infinite',
                             }}
                           >
-                            AI 复查中
+                            {s.review_checking_kind === 'polish' ? 'AI 纠错中' : '合并断句中'}
                           </span>
                         ) : s.review_note ? (
                           <span
                             title={s.review_note}
                             style={{
-                              fontSize: 10, color: 'var(--success)', background: 'var(--success-soft)',
-                              border: '1px solid var(--success-line)', borderRadius: 4, padding: '1px 5px',
+                              fontSize: 10,
+                              color: s.review_kind === 'flag' ? 'var(--warning)' : s.review_kind === 'polish' || s.review_kind === 'merge' ? 'var(--success)' : 'var(--primary)',
+                              background: s.review_kind === 'flag' ? 'var(--warning-soft)' : s.review_kind === 'polish' || s.review_kind === 'merge' ? 'var(--success-soft)' : 'var(--info-soft)',
+                              border: `1px solid ${s.review_kind === 'flag' ? 'var(--warning)' : s.review_kind === 'polish' || s.review_kind === 'merge' ? 'var(--success-line)' : 'var(--info-line)'}`,
+                              borderRadius: 4, padding: '1px 5px',
                               alignSelf: 'flex-start', whiteSpace: 'nowrap', cursor: 'help',
                             }}
                           >
-                            已调断句
+                            {s.review_kind === 'merge' ? '已合并' : s.review_kind === 'polish' ? '已纠' : s.review_kind === 'flag' ? '存疑' : s.review_kind === 'zh' ? '繁转简' : '已调断句'}
                           </span>
                         ) : undefined
                       }

@@ -127,7 +127,7 @@
 | `_delete_redaction` | `main.py` | 删除单个标记 | `mark_id`；成功后提交版本；返回 `{marks, version, current}` | R-12；前端 `renderText` 点击移除 |
 | `_update_redaction_categories` | `main.py` | 保存类别模板 | 校验名称非空、id 唯一；返回类别表 | R-11；前端「管理类别」面板 |
 | `_apply_redactions` | `main.py` | 按标记把句内区间替换成占位符 | `marks` 按 `start` 倒序替换 `sentence.text` | E-1 导出；阶段 ≥2 才生效 |
-| `assign_speakers` | `diarize.py` | 本地声纹 CAM++（或 MFCC 兜底）→ 余弦聚类 → 写 `speaker`；可选 `on_progress(frac,message)` 与 `should_stop()` | `Sentence.start_ms/end_ms`；CAM++ 模型缓存 `_get_extractor`；抽样结果 `sample_cache` 复用 | `main._run_transcribe`（70–80%）、`_replace_transcript`（85–97%）、手动识别接口 |
+| `assign_speakers` | `diarize.py` | CAM++ 声纹向量（4 线程并发）→ 全局聚类；可选 `on_live` 实时回调增量归组标签供正文边算边显示 | `Sentence.start_ms/end_ms`，写 `speaker`；numpy + PyAV / ONNX | 后处理第 2 步与手动重新识别（经 `main._assign_speakers_live` 包装） |
 | `_export_transcript` | `main.py` | MD/JSON 导出（当前或历史版本） | `version.sentences` 快照、`recording.name`、`format`/`version` 查询参数 | E-1；前端 `saveExport` |
 | `Transcriber.transcribe`（抽象） | `transcriber.py` | (audio_path, on_progress) → `[{start_ms,end_ms,text,speaker}]` | 返回元素四字段 | `main._run_transcribe` |
 | `FasterWhisperTranscriber` | `transcriber.py` | 具体引擎实现 | `size` 参数优先（设置页选择）→ 环境变量 `LISTEN_WRITING_MODEL` / `LISTEN_WRITING_MODEL_SIZE`；模型缓存 `HF_HOME=data/models/hf-cache` | `transcriber.transcriber_for` |
