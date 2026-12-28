@@ -119,6 +119,36 @@ function statusColor(status: string): string {
 
 export default function App() {
   const [health, setHealth] = useState<'checking' | 'ok' | 'down'>('checking')
+  // 全局后台任务概览：跨页面实时看到所有录音正在后台跑的纠错、断句与转写，点击可跳回对应任务面板
+  const [bgOverview, setBgOverview] = useState<api.AiJobsOverview>({ ai_jobs: [], transcribes: [] })
+  const [bgOpen, setBgOpen] = useState(false)
+
+  useEffect(() => {
+    let alive = true
+    async function pollBg() {
+      try {
+        const ov = await api.fetchAiJobsOverview()
+        if (alive) setBgOverview(ov)
+      } catch {
+        // 后端未重启更新或暂时未连接时静默跳过，不打断主界面
+      }
+    }
+    void pollBg()
+    const timer = setInterval(() => void pollBg(), 2000)
+    return () => { alive = false; clearInterval(timer) }
+  }, [])
+
+  function jumpToBackgroundTask(pid: string, rid: string) {
+    setBgOpen(false)
+    setWorkspaceMode('transcript')
+    if (pid === projectId) {
+      setRecordingId(rid)
+    } else {
+      setProjectId(pid)
+      window.setTimeout(() => setRecordingId(rid), 150)
+    }
+  }
+
   const [diag, setDiag] = useState<api.DiagSnapshot | null>(null)
   const [diagOpen, setDiagOpen] = useState(false)
   const [projects, setProjects] = useState<Project[]>([])
@@ -819,6 +849,102 @@ export default function App() {
           <span className="app-mark" aria-hidden="true"><MicIcon size={16} /></span>
           <span className="app-title">访谈工作台</span>
         </div>
+
+        {/* 全局后台任务入口：所有录音正在跑的转写/纠错/断句都可见，点任意一项直接跳回对应面板 */}
+        {(() => {
+          const runningAi = bgOverview.ai_jobs.filter((j) => j.status === 'running')
+          const runningTr = bgOverview.transcribes
+          const totalRunning = runningAi.length + runningTr.length
+          const recentFinished = bgOverview.ai_jobs.filter((j) => j.status !== 'running')
+          if (totalRunning === 0 && recentFinished.length === 0) return null
+          return (
+            <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+              <button
+                type="button"
+                onClick={() => setBgOpen((v) => !v)}
+                title="后台任务：查看所有正在后台运行的转写、AI 纠错与合并断句（点击可跳转）"
+                style={{
+                  fontSize: 12, padding: '3px 10px', borderRadius: 14, cursor: 'pointer',
+                  display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap',
+                  border: `1px solid ${totalRunning > 0 ? 'var(--primary-line)' : 'var(--line-strong)'}`,
+                  background: totalRunning > 0 ? 'var(--info-soft)' : 'var(--surface)',
+                  color: totalRunning > 0 ? 'var(--primary)' : 'var(--text-muted)',
+                }}
+              >
+                <span
+                  className={totalRunning > 0 ? 'diag-dot checking' : 'diag-dot ok'}
+                  style={{ width: 7, height: 7 }}
+                />
+                {totalRunning > 0 ? `后台任务 ${totalRunning} 项` : `后台任务 · 近期记录`}
+              </button>
+              {bgOpen && (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  style={{
+                    position: 'absolute', top: 'calc(100% + 8px)', left: 0, zIndex: 1200, width: 340,
+                    background: 'var(--surface)', border: '1px solid var(--line-strong)', borderRadius: 10,
+                    boxShadow: '0 10px 32px rgba(16, 24, 40, 0.16)', padding: 10, fontSize: 12,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', marginBottom: 8 }}>
+                    <strong style={{ fontSize: 13 }}>后台任务</strong>
+                    <button type="button" onClick={() => setBgOpen(false)} style={{ marginLeft: 'auto', padding: '1px 8px', fontSize: 12 }}>×</button>
+                  </div>
+                  {runningAi.map((j) => (
+                    <div
+                      key={`${j.kind}:${j.project_id}/${j.recording_id}`}
+                      onClick={() => jumpToBackgroundTask(j.project_id, j.recording_id)}
+                      style={{ padding: '7px 8px', borderRadius: 6, cursor: 'pointer', borderBottom: '1px solid var(--line)' }}
+                      title="点击跳转到该录音并打开任务面板"
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                        <span style={{ fontWeight: 600 }}>{j.kind === 'polish' ? 'AI 纠错' : '合并断句'} · {j.recording_name}</span>
+                        <span style={{ color: 'var(--primary)' }}>{j.processed}/{j.total || '…'} 句</span>
+                      </div>
+                      <div style={{ color: 'var(--text-muted)', fontSize: 11, marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {j.message || '正在处理…'}（点击打开面板）
+                      </div>
+                    </div>
+                  ))}
+                  {runningTr.map((t) => (
+                    <div
+                      key={`tr:${t.project_id}/${t.recording_id}`}
+                      onClick={() => jumpToBackgroundTask(t.project_id, t.recording_id)}
+                      style={{ padding: '7px 8px', borderRadius: 6, cursor: 'pointer', borderBottom: '1px solid var(--line)' }}
+                      title="点击跳转到该录音"
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                        <span style={{ fontWeight: 600 }}>语音转写 · {t.recording_name}</span>
+                        <span style={{ color: 'var(--primary)' }}>{t.progress}%</span>
+                      </div>
+                      <div style={{ color: 'var(--text-muted)', fontSize: 11, marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {t.message || '转写进行中…'}
+                      </div>
+                    </div>
+                  ))}
+                  {recentFinished.map((j) => (
+                    <div
+                      key={`fin:${j.kind}:${j.project_id}/${j.recording_id}`}
+                      onClick={() => jumpToBackgroundTask(j.project_id, j.recording_id)}
+                      style={{ padding: '6px 8px', borderRadius: 6, cursor: 'pointer', color: 'var(--text-secondary)' }}
+                      title="点击查看该任务的结果/状态"
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                        <span>{j.kind === 'polish' ? 'AI 纠错' : '合并断句'} · {j.recording_name}</span>
+                        <span style={{ fontSize: 11, color: j.status === 'error' ? 'var(--danger)' : 'var(--text-muted)' }}>
+                          {j.status === 'done' ? '已完成' : j.status === 'cancelled' ? '已停止' : j.status === 'error' ? '出错' : j.status}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                        {j.kind === 'polish' ? `建议/标记 ${j.count} 条` : `预览 ${j.count} 句`} · 点击打开查看
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )
+        })()}
 
         {/* 组件健康检测点：检测中蓝色一亮一暗，完成后绿/红；点开看逐项原因 */}
         <div
@@ -1808,68 +1934,131 @@ function TranscriptPanel({
     return list.filter((s) => !decidedRef.current.has(s.sentence_id))
   }
 
+  /** 把后端返回的纠错任务快照同步到当前录音界面上（启动、轮询、切回恢复共用一份映射）。 */
+  function applyPolishSnapshot(job: api.AiJob) {
+    setSuggestions(visibleSuggestions(job.suggestions ?? []))
+    if (job.model) setPolishModel(job.model)
+    setPolishStage(job.message || (job.status === 'running' ? `已检查 ${job.processed}/${job.total} 句` : ''))
+  }
+
   async function runPolish() {
-    if (polishing) return
+    // 已在后台跑：只把右侧面板切出来看进度，绝不重复启动或重启任务
+    if (polishing) {
+      setPolishOpen(true)
+      setResegOpen(false)
+      return
+    }
     if (!(await ensureLlmReady())) return
     setPolishOpen(true)
+    setResegOpen(false)
     setPolishing(true)
     setSuggestions([])
     decidedRef.current = new Set()
     setPolishStage('正在启动…')
     try {
-      let job = await api.polishRecording(projectId, recordingId)
-      setPolishModel(job.model)
-      // 长录音一批要几十秒：每批回来就刷新列表，用户能看到建议一条条长出来，
-      // 而不是整篇跑完才一次性出现（1 小时录音要等 20 分钟以上）。
-      while (job.status === 'running') {
-        setSuggestions(visibleSuggestions(job.suggestions ?? []))
-        setPolishStage(job.message || `已检查 ${job.processed}/${job.total} 句`)
-        await new Promise((r) => setTimeout(r, 700))
-        job = await api.fetchPolishJob(projectId, recordingId)
+      const job = await api.polishRecording(projectId, recordingId)
+      applyPolishSnapshot(job)
+      if (job.status !== 'running') {
+        setPolishing(false)
+        if (job.status === 'error') onError(job.error || 'AI 纠错失败')
       }
-      setSuggestions(visibleSuggestions(job.suggestions ?? []))
-      if (job.status === 'error') throw new Error(job.error || 'AI 纠错失败')
-      if (job.status === 'cancelled') {
-        setPolishStage('')
-        setAiNotice(
-          `已停止 AI 纠错，保留已完成的 ${job.suggestions?.length ?? 0} 条建议；` +
-            `再点「AI 纠错」会从第 ${job.processed + 1} 句继续。`,
-        )
-        onError('')
-        return
-      }
-      setPolishStage('')
-      setAiNotice('')
-      onError('')
     } catch (e) {
+      setPolishing(false)
       setPolishStage('')
       onError(String(e).replace(/^Error:\s*/, ''))
-    } finally {
-      setPolishing(false)
     }
   }
 
+  // 纠错轮询由 effect 托管：切走录音只停止界面轮询，后端任务继续在后台跑；
+  // 切回时本组件重新挂载并从后端恢复状态，effect 会自动接着轮询。
+  useEffect(() => {
+    if (!polishing) return
+    let alive = true
+    async function tick() {
+      try {
+        const job = await api.fetchPolishJob(projectId, recordingId)
+        if (!alive) return
+        applyPolishSnapshot(job)
+        if (job.status === 'running') {
+          timer = setTimeout(() => void tick(), 700)
+          return
+        }
+        setPolishing(false)
+        if (job.status === 'error') {
+          onError(job.error || 'AI 纠错失败')
+        } else if (job.status === 'cancelled') {
+          setAiNotice(
+            `已停止 AI 纠错，保留已完成的 ${job.suggestions?.length ?? 0} 条建议；` +
+              `再点「AI 纠错」会从第 ${job.processed + 1} 句继续。`,
+          )
+          onError('')
+        } else {
+          setAiNotice('')
+          onError('')
+        }
+      } catch (e) {
+        if (!alive) return
+        timer = setTimeout(() => void tick(), 1500) // 网络偶发抖动继续重试，不轻易判死
+      }
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined = setTimeout(() => void tick(), 350)
+    return () => {
+      alive = false
+      if (timer) clearTimeout(timer)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, recordingId, polishing])
+
   async function stopPolish() {
-    // 乐观反馈：点下去立刻告诉用户已进入停止流程，不等下一轮轮询
     setPolishStage('正在停止…')
     try {
-      await api.cancelPolishJob(projectId!, recordingId!)
+      await api.cancelPolishJob(projectId, recordingId)
     } catch (e) {
       onError(`停止失败：${String(e)}`)
     }
   }
 
   async function runResegment() {
-    if (resegmenting) return
+    if (resegmenting) {
+      setResegOpen(true)
+      setPolishOpen(false)
+      return
+    }
     if (!(await ensureLlmReady())) return
     setResegmenting(true)
     setResegOpen(true)
+    setPolishOpen(false)
     setResegDone(false)
     setResegStage('正在启动…')
     setResegPreview({ sentences: [], before: localSentences.length, after: 0 })
     try {
-      let job = await api.startResegmentPreview(projectId, recordingId)
-      while (job.status === 'running') {
+      const job = await api.startResegmentPreview(projectId, recordingId)
+      setResegPreview({
+        sentences: job.sentences ?? [],
+        before: job.before ?? localSentences.length,
+        after: job.after ?? 0,
+        model: job.model,
+      })
+      setResegStage(job.message || '')
+      if (job.status !== 'running') {
+        setResegDone(job.status === 'done')
+        setResegmenting(false)
+        if (job.status === 'error') onError(job.error || 'AI 整理断句失败')
+      }
+    } catch (e) {
+      setResegmenting(false)
+      setResegStage('')
+      onError(String(e).replace(/^Error:\s*/, ''))
+    }
+  }
+
+  useEffect(() => {
+    if (!resegmenting) return
+    let alive = true
+    async function tick() {
+      try {
+        const job = await api.fetchResegmentJob(projectId, recordingId)
+        if (!alive) return
         setResegPreview({
           sentences: job.sentences ?? [],
           before: job.before,
@@ -1877,39 +2066,88 @@ function TranscriptPanel({
           model: job.model,
         })
         setResegStage(job.message || `已整理 ${job.processed}/${job.total} 个片段`)
-        await new Promise((r) => setTimeout(r, 700))
-        job = await api.fetchResegmentJob(projectId, recordingId)
+        if (job.status === 'running') {
+          timer = setTimeout(() => void tick(), 700)
+          return
+        }
+        setResegDone(job.status === 'done')
+        setResegmenting(false)
+        setResegStage('')
+        if (job.status === 'error') {
+          onError(job.error || 'AI 整理断句失败')
+        } else if (job.status === 'cancelled') {
+          setAiNotice(
+            `已停止整理断句，保留已整理的 ${job.after} 句；` +
+              `再点「AI 整理断句」会从第 ${job.processed + 1} 个片段继续。`,
+          )
+        }
+      } catch (e) {
+        if (!alive) return
+        timer = setTimeout(() => void tick(), 1500)
       }
-      if (job.status === 'error') throw new Error(job.error || 'AI 整理断句失败')
-      setResegPreview({
-        sentences: job.sentences ?? [],
-        before: job.before,
-        after: job.after,
-        model: job.model,
-      })
-      setResegDone(job.status === 'done')
-      setResegStage('')
-      if (job.status === 'cancelled') {
-        setAiNotice(
-          `已停止整理断句，保留已整理的 ${job.after} 句；` +
-            `再点「AI 整理断句」会从第 ${job.processed + 1} 个片段继续。`,
-        )
-      } else {
-        setAiNotice('')
-      }
-      onError('')
-    } catch (e) {
-      setResegStage('')
-      onError(String(e).replace(/^Error:\s*/, ''))
-    } finally {
-      setResegmenting(false)
     }
-  }
+    let timer: ReturnType<typeof setTimeout> | undefined = setTimeout(() => void tick(), 350)
+    return () => {
+      alive = false
+      if (timer) clearTimeout(timer)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, recordingId, resegmenting])
+
+  // 切到任何一条录音时，主动从后端恢复它正在后台跑（或已完成未处理）的纠错与断句任务。
+  // 解决「后端有任务、前端切走再回来变成空白页」的问题。
+  useEffect(() => {
+    let cancelled = false
+    async function restore() {
+      const [pj, rj] = await Promise.all([
+        api.fetchPolishJob(projectId, recordingId).catch(() => null),
+        api.fetchResegmentJob(projectId, recordingId).catch(() => null),
+      ])
+      if (cancelled) return
+      const polishHasWork = Boolean(pj && (pj.status === 'running' || (pj.suggestions?.length ?? 0) > 0))
+      const resegRunning = Boolean(rj && rj.status === 'running')
+      if (pj && polishHasWork) {
+        setSuggestions(pj.suggestions ?? [])
+        if (pj.model) setPolishModel(pj.model)
+        setPolishStage(pj.message || '')
+        setPolishing(pj.status === 'running')
+        setPolishOpen(true)
+      } else {
+        setPolishing(false)
+        setPolishOpen(false)
+        setSuggestions([])
+      }
+      if (rj && rj.status === 'running') {
+        setResegmenting(true)
+        setResegDone(false)
+        setResegPreview({
+          sentences: rj.sentences ?? [],
+          before: rj.before || localSentences.length,
+          after: rj.after ?? 0,
+          model: rj.model,
+        })
+        setResegStage(rj.message || '')
+        if (!polishHasWork) setResegOpen(true)
+      } else {
+        setResegmenting(false)
+        setResegOpen(false)
+        setResegPreview(null)
+        setResegDone(false)
+      }
+      // 若断句在跑但纠错有结果优先显示了纠错，给一条轻提示让用户知道另一个也在后台跑（工具栏两个按钮均可一键切换面板）
+      if (polishHasWork && resegRunning) {
+        setAiNotice('AI 纠错和 AI 整理断句正在后台同时进行，点顶部对应按钮可切换查看各自面板。')
+      }
+    }
+    void restore()
+    return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, recordingId])
 
   async function stopResegment() {
     setResegStage('正在停止…')
     try {
-      await api.cancelResegmentJob(projectId!, recordingId!)
+      await api.cancelResegmentJob(projectId, recordingId)
     } catch (e) {
       onError(`停止失败：${String(e)}`)
     }
@@ -2463,7 +2701,7 @@ function TranscriptPanel({
             <>
           <button
             onClick={() => {
-              if (polishing || suggestions.length > 0) setPolishOpen(true)
+              if (polishing || suggestions.length > 0) { setPolishOpen(true); setResegOpen(false) }
               else void runPolish()
             }}
             disabled={
@@ -2491,7 +2729,10 @@ function TranscriptPanel({
             {polishing ? `AI 分析中 ${suggestions.length} 条…` : llmDownloading ? '模型下载中…' : 'AI 纠错'}
           </button>
           <button
-            onClick={() => (resegmenting || resegDone ? setResegOpen(true) : void runResegment())}
+            onClick={() => {
+              if (resegmenting || resegDone || resegPreview) { setResegOpen(true); setPolishOpen(false) }
+              else void runResegment()
+            }}
             disabled={
               llmReady === false ||
               llmDownloading ||
@@ -2621,7 +2862,10 @@ function TranscriptPanel({
                   : `AI 整理断句已完成：${resegPreview?.before ?? 0} 句 → ${resegPreview?.after ?? 0} 句`}
             </span>
             <button
-              onClick={() => (polishing ? setPolishOpen(true) : setResegOpen(true))}
+              onClick={() => {
+                if (polishing) { setPolishOpen(true); setResegOpen(false) }
+                else { setResegOpen(true); setPolishOpen(false) }
+              }}
               style={{ fontSize: 11, padding: '2px 8px' }}
             >
               {polishing ? '查看建议' : resegDone ? '查看结果' : '查看进度'}
@@ -3009,7 +3253,7 @@ function TranscriptPanel({
             onReject={rejectMergeGroup}
             rejected={rejectedAuto}
             onApply={() => { void applyMerges() }}
-            onClose={() => { setResegOpen(false); setResegPreview(null) }}
+            onClose={() => { setResegOpen(false); setPolishOpen(false) }}
           />
         ) : (
           <>

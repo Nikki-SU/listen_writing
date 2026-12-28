@@ -187,6 +187,64 @@ def _ai_job_get(key: str) -> dict:
         }
 
 
+def _ai_jobs_overview() -> dict:
+    """汇总本进程内所有后台 AI 任务（各录音纠错/断句）与正在转写的录音，供前端全局后台任务面板轮询。
+
+    目的：用户不必进入某条录音才知道它在后台跑任务，切到别处也能看到全部正在进行的任务并一键跳回。
+    """
+    ai_jobs: list[dict] = []
+    with _ai_jobs_lock:
+        items = list(_ai_jobs.items())
+        snapshots = []
+        for key, job in items:
+            snapshots.append((key, {
+                "status": job.get("status", "idle"),
+                "processed": job.get("processed", 0),
+                "total": job.get("total", 0),
+                "message": job.get("message", ""),
+                "error": job.get("error", ""),
+                "count": len(job.get("suggestions") or []) if not key.startswith("resegment:") else len(job.get("sentences") or []),
+            }))
+    for key, snap in snapshots:
+        if snap["status"] == "idle" or ":" not in key:
+            continue
+        kind, rest = key.split(":", 1)
+        if "/" not in rest:
+            continue
+        pid, rid = rest.split("/", 1)
+        rec = None
+        try:
+            rec = storage.get_recording(pid, rid)
+        except Exception:
+            rec = None
+        ai_jobs.append({
+            "kind": kind,  # polish=AI 纠错 / resegment=合并断句
+            "project_id": pid,
+            "recording_id": rid,
+            "recording_name": (rec or {}).get("name") or "录音",
+            **snap,
+        })
+
+    transcribes: list[dict] = []
+    try:
+        for p in storage.list_projects():
+            pid = p["id"]
+            for r in storage.list_recordings(pid):
+                tr = r.get("transcribe") or {}
+                if tr.get("status") in ("loading", "transcribing", "postprocessing"):
+                    transcribes.append({
+                        "project_id": pid,
+                        "recording_id": r["id"],
+                        "recording_name": r.get("name") or "录音",
+                        "status": tr.get("status"),
+                        "progress": int(tr.get("progress") or 0),
+                        "message": tr.get("message") or "",
+                    })
+    except Exception:
+        pass
+    return {"ai_jobs": ai_jobs, "transcribes": transcribes}
+
+
 def _ai_jobs_running(key: str) -> bool:
     with _ai_jobs_lock:
         job = _ai_jobs.get(key)
@@ -1876,6 +1934,10 @@ class Handler(BaseHTTPRequestHandler):
                 "options": {"asr": asr_options(), "llm": llm.options()},
             })
             return
+        if path == "/api/ai-jobs":
+            self._send_json(_ai_jobs_overview())
+            return
+
         if path == "/api/models":
             self._send_json(models_state())
             return

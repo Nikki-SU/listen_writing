@@ -323,6 +323,36 @@ export async function fetchPolishJob(projectId: string, recordingId: string): Pr
   )
 }
 
+export type AiJobSummary = {
+  kind: 'polish' | 'resegment' | string
+  project_id: string
+  recording_id: string
+  recording_name: string
+  status: AiJob['status']
+  processed: number
+  total: number
+  message: string
+  error: string
+  count: number
+}
+
+export type AiJobsOverview = {
+  ai_jobs: AiJobSummary[]
+  transcribes: {
+    project_id: string
+    recording_id: string
+    recording_name: string
+    status: string
+    progress: number
+    message: string
+  }[]
+}
+
+/** 全局后台任务概览：所有正在跑的纠错/断句与转写录音（不必进入具体录音也能看到）。 */
+export async function fetchAiJobsOverview(): Promise<AiJobsOverview> {
+  return json(await fetch(`${BACKEND}/api/ai-jobs`))
+}
+
 /** 停止长时间的 AI 纠错：后台线程在下一个 token 处退出，已完成建议保留。 */
 export async function cancelPolishJob(projectId: string, recordingId: string): Promise<AiJob> {
   return json(
