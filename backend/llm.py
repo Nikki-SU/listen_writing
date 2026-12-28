@@ -465,6 +465,7 @@ def _parse_changes(raw: str) -> list[dict]:
     return [item for item in data if isinstance(item, dict)]
 
 
+# 第一步只做「找片段 + 分类」，用已实测高召回的 3 字段结构，不把模糊改写混进同一轮（实测 4 字段会让 1.7B 只标第一句）。
 _REDACT_SYSTEM = (
     "你是访谈稿隐私审查员，逐句找出属于给定敏感类别的原文片段。"
     "输入类别表每行是「类别id 类别名称 范围说明」，句子列表每行是「编号\\t原句」，编号从 0 开始。"
@@ -480,10 +481,67 @@ _REDACT_SYSTEM = (
     "不要解释、不要代码块。"
 )
 
+# 第二步短 prompt：每次只改写一处片段，避免小模型在多条 id 映射时错位；并发跑每条仅 2 秒左右。
+_VAGUE_SYSTEM = (
+    "你是访谈稿脱敏改写员。把给定敏感片段改写成自然、模糊、不泄密的替代说法，"
+    "替换进原句后要通顺。不得出现原片段或能反推出原词的字眼，不用方括号，不加引号或解释，不超过 20 字。"
+    "人名可用「某人」「某位人士」，若句中能看出国别/身份就用泛化限定，如「美国某政治人物」「某国前领导人」；"
+    "学校/医院/机构用「某学校」「某机构」，详细地址用「某地某处」，电话用「某联系方式」，具体日期用「某年某月某日」，"
+    "政治暗语/代号用「某内部代称」「某敏感指代」。"
+    '只输出 {"replacement":"模糊说法"}。'
+    "示例：原句「特朗普在任内发表讲话」/ 片段「特朗普」/ 类别「人名」 → {\"replacement\":\"美国某政治人物\"}。"
+)
+
+_VAGUE_SCHEMA = {
+    "type": "object",
+    "properties": {"replacement": {"type": "string"}},
+    "required": ["replacement"],
+}
+
+# 内置类别的默认模糊代称（手动划词或模型输出不合格时兜底，保证语句通顺且绝不回显原词）。
+_REDACT_DEFAULT_REPLACEMENTS = {
+    "person": "某人",
+    "place": "某地",
+    "date_contact": "某时间或联系方式",
+    "job": "某职业身份",
+    "politics": "某敏感指代",
+}
+
+_REDACT_PUNCT_RE = re.compile(r"[\s，。！？、；：,.!?;:\"'“”‘’（）()【】\[\]《》]")
+
+
+def safe_redaction_replacement(quote: str, replacement: str, fallback: str) -> str:
+    """防泄漏硬守卫：替换说法不得包含原敏感片段（含去标点后的任意连续两字），否则回退到类别默认模糊代称。"""
+    r = str(replacement or "").strip().strip("\"'“”‘’[]【】 ")
+    q = _REDACT_PUNCT_RE.sub("", str(quote or ""))
+    r_clean = _REDACT_PUNCT_RE.sub("", r)
+    if not r_clean or len(r_clean) > 26 or not fallback:
+        return fallback
+    if not q or q in r_clean:
+        return fallback
+    if len(q) >= 2 and any(q[i:i + 2] in r_clean for i in range(len(q) - 1)):
+        return fallback
+    return r
+
+
+def default_redaction_replacement(category: dict, quote: str = "") -> str:
+    """类别默认模糊代称：用户自定义过非方括号代称时优先用用户的，否则按内置表/类别名生成。"""
+    cid = str(category.get("id") or "")
+    name = str(category.get("name") or category.get("label") or cid)
+    ph = str(category.get("placeholder") or "").strip()
+    if ph and not (ph.startswith("[") and ph.endswith("]")):
+        return ph
+    if cid == "date_contact" and re.search(r"\d{7,}", quote or ""):
+        return "某联系方式"
+    if cid == "date_contact" and re.search(r"\d{1,4}\s*[年月日号]", quote or ""):
+        return "某时间"
+    return _REDACT_DEFAULT_REPLACEMENTS.get(cid) or (f"某{name}" if name else "某处内容")
+
 # 模型偶发把泛化普通词标为敏感词时的硬过滤（只挡完全相等的短词，不误伤真实名称）。
 _REDACT_GENERIC_QUOTES = frozenset({
     "今天", "明天", "昨天", "现在", "活动", "政策", "超市", "公园", "项目",
     "这条路", "那条路", "这种情况", "这些情况", "这个地方", "那个地方",
+    "这件事", "那件事", "这个事", "那个事", "这事", "那事", "那些事", "这些问题", "那个问题",
     "我", "你", "您", "他", "她", "我们", "你们", "大家", "自己",
 })
 
@@ -496,12 +554,12 @@ _REDACT_SCHEMA = {
             "type": "array",
             "items": {
                 "type": "object",
-                "properties": {
-                    "id": {"type": "integer"},
-                    "quote": {"type": "string"},
-                    "category": {"type": "string"},
-                },
-                "required": ["id", "quote", "category"],
+                    "properties": {
+                        "id": {"type": "integer"},
+                        "quote": {"type": "string"},
+                        "category": {"type": "string"},
+                    },
+                    "required": ["id", "quote", "category"],
             },
         },
     },
@@ -616,6 +674,56 @@ def _dedup_redact_suggestions(suggestions: list[dict]) -> list[dict]:
     return out
 
 
+def _vague_messages(s: dict, originals: dict[str, dict], cat_names: dict[str, str]) -> list[dict]:
+    text = str(originals.get(str(s["sentence_id"]), {}).get("text") or "")
+    return [
+        {"role": "system", "content": _VAGUE_SYSTEM},
+        {"role": "user", "content": f"原句：{text}\n敏感片段：{s['quote']}\n类别：{cat_names.get(str(s['category_id']), '')}"},
+    ]
+
+
+def _fill_vague_replacements(
+    suggestions: list[dict],
+    batch: list[dict],
+    cats: list[dict],
+    model_key: str,
+    should_stop: Callable[[], bool] | None = None,
+) -> list[dict]:
+    """第二步：逐条并发生成上下文贴合的模糊说法；失败/回显原词一律回退类别默认代称。"""
+    if not suggestions:
+        return suggestions
+    import llm_pool
+
+    originals = {str(s["id"]): s for s in batch}
+    cat_names = {str(c["id"]): str(c.get("name") or c.get("label") or c.get("id")) for c in cats}
+    cat_defaults = {str(c["id"]): default_redaction_replacement(c) for c in cats}
+    window = max(1, llm_pool.pool_size())
+
+    def _one(s: dict, _st: int) -> str:
+        default = cat_defaults.get(str(s["category_id"]), "某处内容")
+        try:
+            raw = split_think(complete(
+                model_key,
+                _vague_messages(s, originals, cat_names),
+                should_stop,
+                temperature=0.1,
+                top_p=0.9,
+                response_format={"type": "json_object", "schema": _VAGUE_SCHEMA},
+                max_tokens=80,
+            ))
+            data = json.loads(raw) if raw else {}
+            return safe_redaction_replacement(s["quote"], str(data.get("replacement") or ""), default)
+        except Exception as e:  # noqa: BLE001 - 改写失败不影响脱敏定位，安全回退默认模糊代称
+            logger.warning("模糊说法生成失败，回退类别默认代称：%s", e)
+            return default
+
+    batches = [(i, [s]) for i, s in enumerate(suggestions)]
+    for idx, _b, repl in _map_batches_ordered(batches, window, lambda b, st: _one(b[0], st), should_stop):
+        suggestions[idx]["placeholder"] = repl
+        suggestions[idx]["replacement"] = repl
+    return suggestions
+
+
 def redact_batch(
     batch: list[dict],
     categories: list[dict],
@@ -624,7 +732,7 @@ def redact_batch(
     on_status: Callable[[str], None] | None = None,
     start: int = 0,
 ) -> list[dict]:
-    """单批脱敏扫描（供多批并发调用）：模型给短编号 + 原文片段，服务端精确定位字符偏移。"""
+    """单批脱敏扫描（供多批并发调用）：模型给短编号 + 原文片段 + 模糊说法，服务端精确定位字符偏移并校验不泄密。"""
     if not runtime_available():
         raise RuntimeError(RUNTIME_MISSING_MSG)
     key = model_key or DEFAULT_LLM_MODEL
@@ -635,7 +743,7 @@ def redact_batch(
         return []
     meta = {
         str(c.get("id")): (
-            str(c.get("placeholder") or f"[{c.get('name') or c.get('id')}]"),
+            default_redaction_replacement(c),
             str(c.get("name") or c.get("label") or c.get("id")),
             str(c.get("color") or "#e5484d"),
         )
@@ -686,7 +794,7 @@ def redact_batch(
         if start_at < 0:
             # 逐字定位失败就跳过，绝不猜下标。
             continue
-        placeholder, cat_name, color = meta[category]
+        default_repl, cat_name, color = meta[category]
         suggestions.append({
             "sentence_id": str(original["id"]),
             "index": int(original.get("index", start + int(sid_key) if sid_key.isdigit() else 0)),
@@ -694,11 +802,13 @@ def redact_batch(
             "end": start_at + len(quote),
             "quote": quote,
             "category_id": category,
-            "placeholder": placeholder,
+            "placeholder": default_repl,
+            "replacement": default_repl,
             "category_name": cat_name,
             "color": color,
         })
-    return _dedup_redact_suggestions(suggestions)
+    suggestions = _dedup_redact_suggestions(suggestions)
+    return _fill_vague_replacements(suggestions, batch, cats, key, should_stop)
 
 
 def redact(

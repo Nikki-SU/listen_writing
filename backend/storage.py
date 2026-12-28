@@ -421,13 +421,33 @@ def update_settings(fields: dict) -> dict:
 
 # 建议起点标签（PRD 第 10 节）：可编辑的预设，不是不可变清单。
 # 课题模板落在项目下，录音里的标记快照类别名与占位符，模板后续改名不影响历史版本。
+# 脱敏是以「自然通顺的模糊说法」替换敏感原文（如「特朗普」→「美国某政治人物」），
+# 不是插入 [人名] 之类机械方括号标签；这里给出各类别的默认模糊代称，可按项目自定义。
 DEFAULT_REDACTION_CATEGORIES = [
-    {"id": "person", "name": "人名", "color": "#e5484d", "placeholder": "[人名]", "enabled": True},
-    {"id": "place", "name": "地点/机构", "color": "#f76808", "placeholder": "[地点/机构]", "enabled": True},
-    {"id": "date_contact", "name": "日期/联系方式", "color": "#1f6feb", "placeholder": "[日期/联系方式]", "enabled": True},
-    {"id": "job", "name": "职业/身份", "color": "#7c3aed", "placeholder": "[职业/身份]", "enabled": True},
-    {"id": "politics", "name": "政治黑话", "color": "#991b1b", "placeholder": "[政治黑话]", "enabled": True},
+    {"id": "person", "name": "人名", "color": "#e5484d", "placeholder": "某人", "enabled": True},
+    {"id": "place", "name": "地点/机构", "color": "#f76808", "placeholder": "某地", "enabled": True},
+    {"id": "date_contact", "name": "日期/联系方式", "color": "#1f6feb", "placeholder": "某时间或联系方式", "enabled": True},
+    {"id": "job", "name": "职业/身份", "color": "#7c3aed", "placeholder": "某职业身份", "enabled": True},
+    {"id": "politics", "name": "政治黑话", "color": "#991b1b", "placeholder": "某敏感指代", "enabled": True},
 ]
+
+# 旧版方括号占位符 → 自然模糊代称，保证历史标记与历史版本导出也不再出现机械标签。
+LEGACY_PLACEHOLDER_MAP = {
+    "[人名]": "某人",
+    "[地点/机构]": "某地",
+    "[日期/联系方式]": "某时间或联系方式",
+    "[职业/身份]": "某职业身份",
+    "[政治黑话]": "某敏感指代",
+}
+
+
+def normalize_replacement(value_or_mark) -> str:
+    """把旧方括号占位符统一转成自然模糊代称（读时归一，不改历史快照）。"""
+    raw = value_or_mark
+    if isinstance(raw, dict):
+        raw = raw.get("placeholder") or ""
+    text = str(raw or "")
+    return LEGACY_PLACEHOLDER_MAP.get(text, text if text else "某处内容")
 
 
 def redaction_template_path(project_id: str) -> Path:
@@ -435,10 +455,10 @@ def redaction_template_path(project_id: str) -> Path:
 
 
 def get_redaction_categories(project_id: str) -> list[dict]:
-    """项目级类别模板；首次访问写入默认建议标签。
+    """项目级类别模板；首次访问写入默认模糊代称。
 
-    内置新增类别（如后来的「政治黑话」）对老项目自动补齐一次：用 seeded_defaults 记录已补发过的内置 id，
-    保证老项目能拿到新类别，同时用户之后手动删除/改名/停用都不会被反复写回。
+    老项目兼容：① 内置新增类别（如「政治黑话」）用 seeded_defaults 自动补齐一次，
+    用户之后手动删除/改名/停用不会被反复写回；② 旧版 [人名] 类方括号占位符自动升级为模糊代称。
     """
     data = _read_json(redaction_template_path(project_id))
     if data and isinstance(data.get("categories"), list) and data["categories"]:
@@ -446,20 +466,24 @@ def get_redaction_categories(project_id: str) -> list[dict]:
         seeded = set(data.get("seeded_defaults") or [])
         present_ids = {str(c.get("id")) for c in categories}
         added = []
-        for c in DEFAULT_REDACTION_CATEGORIES:
-            cid = str(c["id"])
+        upgraded = False
+        for default in DEFAULT_REDACTION_CATEGORIES:
+            cid = str(default["id"])
             if cid not in present_ids and cid not in seeded:
-                added.append(dict(c))
+                added.append(dict(default))
                 seeded.add(cid)
             elif cid in present_ids:
                 seeded.add(cid)
-        if added:
-            categories = categories + added
+                for c in categories:
+                    if str(c.get("id")) == cid and c.get("placeholder") in LEGACY_PLACEHOLDER_MAP:
+                        c["placeholder"] = LEGACY_PLACEHOLDER_MAP[c["placeholder"]]
+                        upgraded = True
+        if added or upgraded:
             _write_json(redaction_template_path(project_id), {
-                "categories": categories,
+                "categories": categories + added,
                 "seeded_defaults": sorted(seeded),
             })
-        return categories
+        return categories + added
     categories = [dict(c) for c in DEFAULT_REDACTION_CATEGORIES]
     _write_json(redaction_template_path(project_id), {
         "categories": categories,
@@ -486,7 +510,11 @@ def get_redactions(project_id: str, recording_id: str) -> list[dict]:
     data = _read_json(redactions_path(project_id, recording_id))
     if not data or not isinstance(data.get("marks"), list):
         return []
-    return data["marks"]
+    # 历史标记里的 [人名] 类旧占位符在读时归一为自然模糊代称，导出与界面呈现一致。
+    return [
+        {**m, "placeholder": normalize_replacement(m)} if isinstance(m, dict) else m
+        for m in data["marks"]
+    ]
 
 
 def save_redactions(project_id: str, recording_id: str, marks: list[dict]) -> list[dict]:

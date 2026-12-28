@@ -1690,7 +1690,7 @@ def _speaker_roster(recording: dict, sentences: list[dict]) -> list[str]:
 
 
 def _apply_redactions(sentences: list[dict], marks: list[dict]) -> list[dict]:
-    """把脱敏标记替换成占位符（从后往前替换，避免坐标偏移）。"""
+    """把敏感原文替换成自然通顺的模糊说法（从后往前替换，避免坐标偏移）。"""
     grouped: dict[str, list[dict]] = {}
     for m in marks:
         grouped.setdefault(m.get("sentence_id", ""), []).append(m)
@@ -1700,7 +1700,7 @@ def _apply_redactions(sentences: list[dict], marks: list[dict]) -> list[dict]:
         for m in sorted(grouped.get(s.get("id", ""), []), key=lambda x: x.get("start", 0), reverse=True):
             start, end = int(m.get("start", 0)), int(m.get("end", 0))
             if 0 <= start < end <= len(text):
-                text = text[:start] + str(m.get("placeholder") or "[已脱敏]") + text[end:]
+                text = text[:start] + storage.normalize_replacement(m) + text[end:]
         out.append({**s, "text": text})
     return out
 
@@ -2342,7 +2342,7 @@ class Handler(BaseHTTPRequestHandler):
                 "sentence_id": m.get("sentence_id"),
                 "start": m.get("start"),
                 "end": m.get("end"),
-                "placeholder": m.get("placeholder"),
+                "placeholder": storage.normalize_replacement(m),
                 "category": m.get("category_name"),
             }
             for m in redactions
@@ -3488,6 +3488,11 @@ class Handler(BaseHTTPRequestHandler):
                 return
 
             original = text[start:end]
+            # 模糊说法优先取请求里 AI 建议/用户改写的 replacement；含原词或不合格则回退类别默认模糊代称。
+            default_repl = llm.default_redaction_replacement(category, original)
+            repl = llm.safe_redaction_replacement(
+                original, str(item.get("replacement") or item.get("placeholder") or ""), default_repl
+            )
             mark = {
                 "id": storage.new_id(),
                 "sentence_id": sid,
@@ -3496,7 +3501,7 @@ class Handler(BaseHTTPRequestHandler):
                 "original": original,
                 "category_id": category["id"],
                 "category_name": category["name"],
-                "placeholder": category.get("placeholder") or f"[{category['name']}]",
+                "placeholder": repl,
                 "color": category.get("color", "#e5484d"),
                 "timestamp": storage.now_iso(),
             }
@@ -4446,7 +4451,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             seen_ids.add(cid)
             if not placeholder:
-                placeholder = f"[{name}]"
+                placeholder = f"某{name}"
             cleaned.append({
                 "id": cid,
                 "name": name,

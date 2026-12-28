@@ -2639,23 +2639,36 @@ function TranscriptPanel({
     }
   }
 
+  const redactReplacementOf = (x: RedactionSuggestion) => x.replacement ?? x.placeholder
+  const redactReplacementLeaks = (x: RedactionSuggestion) =>
+    Boolean(x.quote) && redactReplacementOf(x).includes(x.quote)
+
+  function updateAiReplacement(key: string, value: string) {
+    setAiSuggestions((list) => list.map((x) => (redactSugKey(x) === key ? { ...x, replacement: value } : x)))
+  }
+
   async function acceptAiRedactions(items: RedactionSuggestion[]) {
-    if (items.length === 0) return
+    const safeItems = items.filter((x) => !redactReplacementLeaks(x))
+    if (safeItems.length === 0) {
+      onError('模糊说法不能包含原敏感词，请修改后再采纳')
+      return
+    }
     try {
       const res = await api.addRedactions(
         projectId,
         recordingId,
-        items.map((x) => ({
+        safeItems.map((x) => ({
           sentence_id: x.sentence_id,
           start: x.start,
           end: x.end,
           category_id: x.category_id,
+          replacement: redactReplacementOf(x),
         })),
         true, // 跳过与已有标记重叠的条目，不让一条重叠拖死整批采纳
       )
       setMarks(res.marks)
       if (res.current) setVersion(res.current)
-      const keys = items.map(redactSugKey)
+      const keys = safeItems.map(redactSugKey)
       const done = new Set(keys)
       setAiSuggestions((list) => list.filter((x) => !done.has(redactSugKey(x))))
       // 同步从后端任务里移除，避免 700ms 后轮询又把已采纳的建议塞回来
@@ -3213,7 +3226,7 @@ function TranscriptPanel({
               </button>
               <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>
                 {redactPreview
-                  ? '预览中：已标记处显示为导出占位符（退出预览可继续划词标记）'
+                  ? '预览中：已标记处显示为模糊说法，原文已遮蔽（退出预览可继续划词标记）'
                   : '选中文字即标记；点实线底纹移除；虚线底纹为待确认建议'}
               </span>
             </div>
@@ -3267,7 +3280,7 @@ function TranscriptPanel({
                   <span style={{ fontSize: 12, color: 'var(--text-primary)', fontWeight: 600 }}>
                     AI 已找到 {aiSuggestions.length} 处待确认敏感信息
                   </span>
-                  <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>正文虚线处同步标出，采纳后才写入标记</span>
+                  <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>用模糊说法改写敏感词，可逐条修改；采纳后才写入</span>
                   <button
                     onClick={() => void acceptAiRedactions(aiSuggestions)}
                     style={{ marginLeft: 'auto', fontSize: 11, padding: '2px 8px' }}
@@ -3282,9 +3295,12 @@ function TranscriptPanel({
                   </button>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 260, overflowY: 'auto' }}>
-                  {aiSuggestions.map((item) => (
+                  {aiSuggestions.map((item) => {
+                    const sk = redactSugKey(item)
+                    const leaks = redactReplacementLeaks(item)
+                    return (
                     <div
-                      key={`${item.sentence_id}:${item.start}:${item.end}`}
+                      key={sk}
                       style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}
                     >
                       <span style={{ color: 'var(--text-muted)', fontSize: 11, flexShrink: 0 }}>
@@ -3293,16 +3309,27 @@ function TranscriptPanel({
                       <span
                         onClick={() => document.getElementById(`sentence-${item.sentence_id}`)?.scrollIntoView({ block: 'center' })}
                         title="点击跳到正文对应句子"
-                        style={{ color: 'var(--danger)', background: 'var(--danger-soft)', borderRadius: 3, padding: '0 4px', cursor: 'pointer' }}
+                        style={{ color: 'var(--danger)', background: 'var(--danger-soft)', borderRadius: 3, padding: '0 4px', cursor: 'pointer', flexShrink: 0 }}
                       >
                         {item.quote}
                       </span>
-                      <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>
-                        {item.category_name ? `${item.category_name} → ` : ''}{item.placeholder}
-                      </span>
+                      <span style={{ color: 'var(--text-muted)', fontSize: 11, flexShrink: 0 }}>→</span>
+                      <input
+                        value={redactReplacementOf(item)}
+                        onChange={(e) => updateAiReplacement(sk, e.target.value)}
+                        title={leaks ? '模糊说法不能包含原敏感词' : '可直接修改为更贴合上下文的模糊说法'}
+                        aria-label="模糊替换说法"
+                        style={{
+                          flex: '1 1 auto', minWidth: 100, fontSize: 12, padding: '2px 6px',
+                          border: `1px solid ${leaks ? 'var(--danger)' : 'var(--line-strong)'}`,
+                          borderRadius: 4, background: 'var(--surface)',
+                        }}
+                      />
                       <button
+                        disabled={leaks}
                         onClick={() => void acceptAiRedactions([item])}
-                        style={{ marginLeft: 'auto', fontSize: 11, padding: '1px 8px' }}
+                        title={leaks ? '不能包含原敏感词' : '采纳这条模糊替换'}
+                        style={{ marginLeft: 'auto', fontSize: 11, padding: '1px 8px', opacity: leaks ? 0.45 : 1, cursor: leaks ? 'not-allowed' : 'pointer' }}
                       >
                         采纳
                       </button>
@@ -3313,7 +3340,8 @@ function TranscriptPanel({
                         忽略
                       </button>
                     </div>
-                  ))}
+                    )
+                  })}
                 </div>
               </div>
             )}
@@ -3331,8 +3359,9 @@ function TranscriptPanel({
                     <input
                       value={c.placeholder}
                       onChange={(e) => setCatDraft((list) => list.map((x, j) => (j === i ? { ...x, placeholder: e.target.value } : x)))}
-                      placeholder="占位符，如 [人名]"
-                      style={{ width: 130, fontSize: 12, padding: '2px 6px' }}
+                      placeholder="模糊代称，如「某人」"
+                      title="导出时把敏感词替换成这段自然模糊的说法，不要用 [人名] 之类方括号标签"
+                      style={{ width: 150, fontSize: 12, padding: '2px 6px' }}
                     />
                     <input
                       type="color"
@@ -3372,7 +3401,7 @@ function TranscriptPanel({
                   <button onClick={() => void saveCategories()} style={{ fontSize: 12, padding: '3px 12px', background: 'var(--primary)', color: 'var(--surface)', border: 'none', borderRadius: 4 }}>
                     保存类别
                   </button>
-                  <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>占位符留空时自动为 [类别名]；已有标记不受改名影响</span>
+                  <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>模糊代称留空时自动用「某＋类别名」；AI 会按上下文生成更贴合的模糊说法（如「美国某政治人物」），此处是手动标记或兜底用语</span>
                 </div>
               </div>
             )}

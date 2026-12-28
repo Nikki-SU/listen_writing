@@ -4,7 +4,7 @@ import type { RedactionMark, RedactionSuggestion } from './types'
 /**
  * 脱敏的两个纯逻辑：选区坐标计算 + 正文高亮渲染。
  * 个人录音与协作材料共用同一份——同一段文字、同一批标记，两处显示与交互完全一致。
- * 普通视图正文只加彩色底纹、不替换文字（保证选区坐标不漂移）；preview=true 时只读展示占位符替换效果。
+ * 普通视图正文只加彩色底纹、不替换文字（保证选区坐标不漂移）；preview=true 时只读展示模糊说法替换效果。
  */
 
 /** 从页面选区算出相对某句子容器的纯文本字符偏移；选区不在容器内返回 null。 */
@@ -100,7 +100,7 @@ export function renderRedactedText(
       nodes.push(
         <span
           key={m.id || `m-${i}`}
-          title={`${m.category_name}：导出时替换为 ${m.placeholder}${redactMode ? '（点击移除）' : ''}`}
+          title={`${m.category_name}：导出时改写为「${m.placeholder}」${redactMode ? '（点击移除）' : ''}`}
           onClick={(e) => { e.stopPropagation(); if (redactMode) onRemove?.(m) }}
           style={{
             background: `${m.color}22`,

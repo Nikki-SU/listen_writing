@@ -784,6 +784,8 @@ export type RedactionInput = {
   start: number
   end: number
   category_id: string
+  /** 模糊替换说法（如「美国某政治人物」）；留空则用类别默认模糊代称，后端校验绝不含原词 */
+  replacement?: string
 }
 
 export async function addRedactions(
