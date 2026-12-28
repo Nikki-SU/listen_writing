@@ -44,6 +44,10 @@ export default function MergeCompare({
   rejected,
   onApply,
   onClose,
+  resegmenting = false,
+  resegDone = true,
+  onStop,
+  onResume,
 }: {
   sentences: Sentence[]
   groups: MergeGroup[]
@@ -61,6 +65,12 @@ export default function MergeCompare({
   /** 应用全部已接受的合并 */
   onApply: () => void
   onClose: () => void
+  /** AI 整理任务正在后台推理（区别于落盘合并的 busy） */
+  resegmenting?: boolean
+  /** 后台整理任务是否完整跑完（中途停止时为 false，禁止只应用一半） */
+  resegDone?: boolean
+  onStop?: () => void
+  onResume?: () => void
 }) {
 
   const groupKey = (g: MergeGroup) => g.ids.join('|')
@@ -150,23 +160,58 @@ export default function MergeCompare({
       >
         <span style={{ color: 'var(--text)', fontWeight: 600 }}>原文 {sentences.length} 句</span>
         <span style={{ color: 'var(--text-muted)' }}>·</span>
-        <span style={{ color: 'var(--success)' }}>AI 合并 {autoCount} 处</span>
+        <span style={{ color: 'var(--success)' }}>{resegmenting ? '已出合并' : 'AI 合并'} {autoCount} 处</span>
         <span style={{ color: 'var(--text-muted)' }}>·</span>
         <span style={{ color: 'var(--text-secondary)' }}>可减少 {totalReducible} 句</span>
-        {busy && <span style={{ color: 'var(--primary)' }}>{stage || '处理中…'}</span>}
+        {(resegmenting || (busy && stage)) && (
+          <span style={{ color: 'var(--primary)' }}>{stage || '正在整理…'}</span>
+        )}
+        {!resegmenting && !resegDone && (
+          <span style={{ color: 'var(--warning)', fontSize: 11 }}>
+            {stage && stage.startsWith('已停止') ? stage : '任务未完整跑完，只显示已完成部分；请从断点继续，完成后再应用'}
+          </span>
+        )}
 
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6 }}>
+          {resegmenting && onStop && (
+            <button
+              type="button"
+              onClick={onStop}
+              disabled={stage === '正在停止…'}
+              title="立即停止后台断句整理（已整理出的部分保留，可稍后从断点继续）"
+              style={{ fontSize: 12, padding: '4px 10px', color: 'var(--danger)', borderColor: 'var(--danger-line)' }}
+            >
+              {stage === '正在停止…' ? '正在停止…' : '停止整理'}
+            </button>
+          )}
+          {!resegmenting && !resegDone && onResume && (
+            <button
+              type="button"
+              onClick={onResume}
+              title="从上次停下的位置继续整理，保留已出的预览"
+              style={{ fontSize: 12, padding: '4px 10px', color: 'var(--primary)' }}
+            >
+              从断点继续整理
+            </button>
+          )}
           <button
             type="button"
             onClick={onApply}
-            disabled={busy || acceptedCount === 0}
+            disabled={busy || resegmenting || !resegDone || acceptedCount === 0}
+            title={resegmenting ? 'AI 还在后台整理，全部跑完后才能应用，避免只应用一半' : !resegDone ? '任务中途停止，请先「从断点继续整理」跑完再应用' : '把当前未排除的合并写入正文并生成新版本'}
             style={
-              busy || acceptedCount === 0
+              busy || resegmenting || !resegDone || acceptedCount === 0
                 ? { ...applyBtn, opacity: 0.45, cursor: 'not-allowed' }
                 : applyBtn
             }
           >
-            {busy ? '合并中…' : `应用 ${acceptedCount} 处合并`}
+            {resegmenting
+              ? '整理中…（完成后可应用）'
+              : busy
+                ? '合并中…'
+                : !resegDone
+                  ? '未跑完不可应用'
+                  : `应用 ${acceptedCount} 处合并`}
           </button>
           <button type="button" onClick={onClose} title="关闭合并对照" aria-label="关闭合并对照"
             style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 24, height: 24, border: '1px solid var(--info-line)', color: 'var(--text-secondary)', background: 'var(--surface)', borderRadius: 4, cursor: 'pointer' }}>

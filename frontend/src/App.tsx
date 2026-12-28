@@ -2053,7 +2053,10 @@ function TranscriptPanel({
     setPolishOpen(false)
     setResegDone(false)
     setResegStage('正在启动…')
-    setResegPreview({ sentences: [], before: localSentences.length, after: 0 })
+    // 断点续跑时保留已出的部分预览留在屏幕上（后端第一批回调会带上 seed 拼接），不清成空白。
+    setResegPreview((prev) =>
+      prev && prev.sentences.length > 0 ? prev : { sentences: [], before: localSentences.length, after: 0 },
+    )
     try {
       const job = await api.startResegmentPreview(projectId, recordingId)
       setResegPreview({
@@ -2158,8 +2161,9 @@ function TranscriptPanel({
         setPolishOpen(false)
         setSuggestions([])
       }
-      if (rj && rj.status === 'running') {
-        setResegmenting(true)
+      const resegCancelledPartial = Boolean(rj && rj.status === 'cancelled' && (rj.sentences?.length ?? 0) > 0)
+      if (rj && (rj.status === 'running' || resegCancelledPartial)) {
+        setResegmenting(rj.status === 'running')
         setResegDone(false)
         setResegPreview({
           sentences: rj.sentences ?? [],
@@ -2434,9 +2438,9 @@ function TranscriptPanel({
     resegPreview.sentences.forEach((item) => {
       const ids = item.source_ids ?? []
       if (ids.length < 2) return
-      // 只保留当前还存在的句子（预览可能过期）
+      // 源碎片若有增删导致组不再完整，跳过该过期组而不是偷偷少并一句（保证右栏预览与写入一致）
+      if (ids.some((id) => !byId.has(id))) return
       const alive = ids.filter((id) => byId.has(id))
-      if (alive.length < 2) return
       autoMergeGroups.push({
         ids: alive,
         text: item.text,
@@ -3409,6 +3413,10 @@ function TranscriptPanel({
             rejected={rejectedAuto}
             onApply={() => { void applyMerges() }}
             onClose={() => { setResegOpen(false); setPolishOpen(false) }}
+            resegmenting={resegmenting}
+            resegDone={resegDone}
+            onStop={() => { void stopResegment() }}
+            onResume={() => { void runResegment() }}
           />
         ) : (
           <>

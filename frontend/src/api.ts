@@ -535,21 +535,7 @@ export async function cancelResegmentJob(projectId: string, recordingId: string)
   )
 }
 
-/** 应用已完成的预览结果：后端按正文签名核对，对不上会重算，不会套用旧结果。 */
-export async function resegmentRecording(
-  projectId: string,
-  recordingId: string,
-  apply: boolean,
-  model?: string,
-): Promise<ResegmentResult> {
-  return json(
-    await fetch(`${BACKEND}/api/projects/${projectId}/recordings/${recordingId}/resegment`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ apply, model }),
-    }),
-  )
-}
+/** 个人页「应用断句预览」走 mergeSentences（纯程序合并 source_ids 分组，不重新跑模型）。 */
 
 export type SpeakerAction =
   | { action: 'create'; name: string }

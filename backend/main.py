@@ -4166,17 +4166,22 @@ class Handler(BaseHTTPRequestHandler):
         applied = bool(data.get("apply"))
 
         if applied:
+            # 应用只接受「已完成且正文签名一致」的预览结果；绝不在 HTTP 请求线程里同步重算整篇（会干等几分钟且无进度/停止）。
             merged: list[dict] | None = None
             with _ai_jobs_lock:
                 job = _ai_jobs.get(key)
-                if job and job["status"] == "done" and job.get("signature") == signature:
+                job_status = job.get("status") if job else None
+                if job and job_status == "done" and job.get("signature") == signature:
                     merged = list(job["sentences"])
             if merged is None:
-                try:
-                    merged = llm.resegment(items, model_key)
-                except Exception as e:  # noqa: BLE001 - 下载/推理失败原因要原样告知用户
-                    self._send_json({"error": f"AI 整理断句失败：{e}"}, status=503)
-                    return
+                if job_status == "running":
+                    self._send_json(_ai_job_get(key), status=202)
+                else:
+                    self._send_json({
+                        "error": "断句预览尚未完成、已中途停止或正文在预览后又有修改；请先点「AI 整理断句」生成新预览后再应用",
+                        "job_status": job_status or "idle",
+                    }, status=409)
+                return
         else:
             if _ai_jobs_running(key):
                 self._send_json(_ai_job_get(key), status=202)
@@ -4272,7 +4277,7 @@ class Handler(BaseHTTPRequestHandler):
             "before": len(sentences),
             "after": len(merged),
             "version": version,
-            "current": (version or {}).get("current", ""),
+            "current": (version or {}).get("version") or (version or {}).get("current", ""),
             "model": model_key,
         })
 
