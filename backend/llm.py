@@ -466,30 +466,231 @@ def _parse_changes(raw: str) -> list[dict]:
 
 
 _REDACT_SYSTEM = (
-    "你是中文访谈转写稿的隐私审查员。根据给定的敏感类别，逐句找出需要脱敏的原文片段。"
-    "只标记真正属于该类别的连续原文（人名、电话、地址、单位、病情等），不要改写句子、不要合并片段、"
-    "不要标记普通词语。只输出一个 JSON 数组，元素形如 "
-    '{"id": "句子 id", "quote": "原文中连续出现的敏感片段", "category": "类别 id"}；'
-    "quote 必须与原文逐字一致（不要加省略号或空格）；没有敏感内容就输出 []。"
-    "不要输出解释，也不要包代码块。 /no_think"
+    "你是访谈稿隐私审查员，逐句找出属于给定敏感类别的原文片段。"
+    "输入类别表每行是「类别id 类别名称 范围说明」，句子列表每行是「编号\\t原句」，编号从 0 开始。"
+    "规则："
+    "1. quote 必须从该句原文逐字摘出，只框敏感词本身（如具体人名、11位电话、具体年月日、学校医院机构名、详细街道住址、明确职业岗位），"
+    "不要包整句或半个长句、不要改写或加省略号。"
+    "2. 按类别名称与范围说明归类：人名、电话日期、学校医院地点、职业分别对应表中对应类别；"
+    "category 只能填表中给出的类别 id，表里没有的类别不要输出。"
+    "3. 「今天」「活动」「政策」「超市」这类泛化普通词不是敏感信息，不要标。同一句可有多条，没敏感的句子不出现。"
+    '只输出 JSON 对象：{"items":[{"id":0,"quote":"原文片段","category":"类别id"}]}。'
+    "__EXAMPLE__"
+    "不要解释、不要代码块。"
 )
+
+# 模型偶发把泛化普通词标为敏感词时的硬过滤（只挡完全相等的短词，不误伤真实名称）。
+_REDACT_GENERIC_QUOTES = frozenset({
+    "今天", "明天", "昨天", "现在", "活动", "政策", "超市", "公园", "项目",
+    "这条路", "那条路", "这种情况", "这些情况", "这个地方", "那个地方",
+    "我", "你", "您", "他", "她", "我们", "你们", "大家", "自己",
+})
+
+# 严格 JSON Schema 转 GBNF：强制必须带 items 字段且每项带 id/quote/category，
+# 物理禁止小模型偷懒输出 {} 或 {"items":[]} 之外的残缺结构（实测裸 json_object 会回 {} 导致 0 结果）。
+_REDACT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "items": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "integer"},
+                    "quote": {"type": "string"},
+                    "category": {"type": "string"},
+                },
+                "required": ["id", "quote", "category"],
+            },
+        },
+    },
+    "required": ["items"],
+}
+
+# 内置类别的识别范围提示（自定义类别用「名称 + 占位符」说明），避免把「政策」误标为职业、漏标手机号。
+_REDACT_CAT_HINTS = {
+    "person": "人名、姓名、怎么称呼",
+    "place": "地名、学校、医院、单位、机构、街道小区地址",
+    "date_contact": "具体日期、电话、手机号、微信等联系方式",
+    "job": "职业、岗位、职务身份（如教师、医生、主管）",
+}
 
 
 def _redact_messages(batch: list[dict], categories: list[dict]) -> list[dict]:
-    cat_lines = "\n".join(
-        f"{c.get('id')}\t{c.get('label') or c.get('id')}" for c in categories
-    )
-    lines = "\n".join(f"{s['id']}\t{s.get('text', '')}" for s in batch)
-    return [
-        {"role": "system", "content": _REDACT_SYSTEM},
-        {
-            "role": "user",
-            "content": (
-                "敏感类别（每行：类别 id + 制表符 + 说明）：\n" + cat_lines
-                + "\n\n句子列表（每行：id + 制表符 + 原文）：\n" + lines
-            ),
-        },
+    # 类别字段在 storage/main 里叫 name（早期这里误读 label 导致只把 id 发给模型）。
+    cat_lines = []
+    for c in categories:
+        cid = str(c.get("id"))
+        name = c.get("name") or c.get("label") or cid
+        hint = _REDACT_CAT_HINTS.get(cid) or f"{name}相关的具体内容"
+        cat_lines.append(f"{cid}\t{name}\t{hint}")
+
+    # system 内联多片段示例（比多轮重复类别表省 prefill，且比把示例塞句尾更稳——塞句尾实测模型回空）。
+    # 输出项只保留当前启用类别，防止停用某类后模型照示例输出该类（服务端也会再过滤一次）。
+    _ex_lines = ["0\\t我叫李华电话13900001111", "1\\t2020年6月从北大毕业当医生", "2\\t今天天气好"]
+    _ex_items = [
+        (0, "李华", "person"), (0, "13900001111", "date_contact"),
+        (1, "2020年6月", "date_contact"), (1, "北大", "place"), (1, "医生", "job"),
     ]
+    enabled_ids = {str(c.get("id")) for c in categories}
+    kept_ex = [x for x in _ex_items if x[2] in enabled_ids]
+    if not kept_ex:
+        kept_ex = [(0, "李华", str(categories[0].get("id")))]
+    ex_json = "{" + '"items":[' + ",".join(
+        f'{{"id":{i},"quote":"{q}","category":"{c}"}}' for i, q, c in kept_ex
+    ) + "]}"
+    example = "示例：输入 " + " / ".join(_ex_lines) + " → " + ex_json + "。"
+    system = _REDACT_SYSTEM.replace("__EXAMPLE__", example)
+
+    lines = "\n".join(f"{i}\t{str(s.get('text', '')).strip()}" for i, s in enumerate(batch))
+    user = (
+        "敏感类别（每行：类别 id + 制表符 + 名称 + 范围说明）：\n" + "\n".join(cat_lines)
+        + "\n\n句子列表（每行：数字编号 + 制表符 + 原文）：\n" + lines
+    )
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
+def _parse_redact_items(raw: str) -> list[dict]:
+    """解析脱敏输出：主格式 {"items":[...]}，兼容裸数组与截断抢救。"""
+    text = (raw or "").strip()
+    if not text:
+        return []
+    text = re.sub(r"^```(?:json)?\s*", "", text)
+    text = re.sub(r"\s*```$", "", text).strip()
+    data = None
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        m = re.search(r"\[.*\]", text, flags=re.S)
+        if m:
+            try:
+                data = json.loads(m.group(0))
+            except json.JSONDecodeError:
+                data = None
+    if isinstance(data, dict):
+        for k in ("items", "changes", "sentences", "results", "result"):
+            if isinstance(data.get(k), list):
+                data = data[k]
+                break
+        else:
+            found_list = next((v for v in data.values() if isinstance(v, list)), None)
+            data = found_list if found_list is not None else []
+    if isinstance(data, list):
+        return [x for x in data if isinstance(x, dict)]
+    salvaged = []
+    for chunk in _iter_json_objects(text):
+        try:
+            obj = json.loads(chunk)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict) and "quote" in obj and ("id" in obj or "ids" in obj):
+            salvaged.append(obj)
+    if salvaged:
+        return salvaged
+    raise _BatchParseError(f"脱敏返回内容不是可解析的 JSON：{text[:100]}")
+
+
+def _dedup_redact_suggestions(suggestions: list[dict]) -> list[dict]:
+    """同一句内重叠建议只保留最长的一条，按句序与位置排序。"""
+    by_sentence: dict[str, list[dict]] = {}
+    for s in suggestions:
+        by_sentence.setdefault(str(s["sentence_id"]), []).append(s)
+    out: list[dict] = []
+    for group in by_sentence.values():
+        group.sort(key=lambda x: (x["start"], -(x["end"] - x["start"])))
+        kept: list[dict] = []
+        for item in group:
+            if any(item["start"] < k["end"] and k["start"] < item["end"] for k in kept):
+                continue
+            kept.append(item)
+        out.extend(kept)
+    out.sort(key=lambda x: (x["index"], x["start"]))
+    return out
+
+
+def redact_batch(
+    batch: list[dict],
+    categories: list[dict],
+    model_key: str | None = None,
+    should_stop: Callable[[], bool] | None = None,
+    on_status: Callable[[str], None] | None = None,
+    start: int = 0,
+) -> list[dict]:
+    """单批脱敏扫描（供多批并发调用）：模型给短编号 + 原文片段，服务端精确定位字符偏移。"""
+    if not runtime_available():
+        raise RuntimeError(RUNTIME_MISSING_MSG)
+    key = model_key or DEFAULT_LLM_MODEL
+    if key not in LLM_MODELS:
+        raise ValueError(f"未知的 AI 模型：{key}")
+    cats = [c for c in categories if c.get("id")]
+    if not cats or not batch:
+        return []
+    meta = {
+        str(c.get("id")): (
+            str(c.get("placeholder") or f"[{c.get('name') or c.get('id')}]"),
+            str(c.get("name") or c.get("label") or c.get("id")),
+            str(c.get("color") or "#e5484d"),
+        )
+        for c in cats
+    }
+    if should_stop is not None and should_stop():
+        raise Cancelled()
+    if on_status:
+        on_status(f"正在扫描第 {start + 1}–{start + len(batch)} 句…")
+    raw = split_think(complete(
+        key,
+        _redact_messages(batch, cats),
+        should_stop,
+        on_status=on_status,
+        temperature=0.1,
+        top_p=0.9,
+        response_format={"type": "json_object", "schema": _REDACT_SCHEMA},
+        max_tokens=min(1600, max(400, len(batch) * 45)),
+    ))
+    suggestions: list[dict] = []
+    known = {str(i): s for i, s in enumerate(batch)}
+    for s in batch:
+        known[str(s["id"])] = s  # 兼容偶发回传原句 hex id
+    for item in _parse_redact_items(raw):
+        raw_id = item.get("id")
+        if raw_id is None and isinstance(item.get("ids"), list) and item["ids"]:
+            raw_id = item["ids"][0]
+        sid_key = str(raw_id if raw_id is not None else "")
+        if sid_key.endswith(".0") and sid_key[:-2].isdigit():
+            sid_key = sid_key[:-2]
+        quote = str(item.get("quote") or "").strip()
+        category = str(item.get("category") or item.get("category_id") or "")
+        original = known.get(sid_key)
+        if original is None or not quote or category not in meta:
+            continue
+        # 先剥掉首尾标点再逐字定位（模型常把句末「。」一起抄进 quote）。
+        stripped = quote.strip("，。！？、；：,.!?;:\"'“”‘’（）()【】[]《》 \t")
+        if stripped:
+            quote = stripped
+        text = str(original.get("text") or "")
+        # 硬守卫 1：拦截整句/大半个长句照抄（否则导出会把整句话替换成 [人名]，毁掉数据）。
+        core_text = text.strip()
+        if len(quote) < 2 or quote in _REDACT_GENERIC_QUOTES:
+            continue
+        if len(quote) > 32 or (len(quote) >= 12 and len(quote) > len(core_text) * 0.6):
+            continue
+        start_at = text.find(quote)
+        if start_at < 0:
+            # 逐字定位失败就跳过，绝不猜下标。
+            continue
+        placeholder, cat_name, color = meta[category]
+        suggestions.append({
+            "sentence_id": str(original["id"]),
+            "index": int(original.get("index", start + int(sid_key) if sid_key.isdigit() else 0)),
+            "start": start_at,
+            "end": start_at + len(quote),
+            "quote": quote,
+            "category_id": category,
+            "placeholder": placeholder,
+            "category_name": cat_name,
+            "color": color,
+        })
+    return _dedup_redact_suggestions(suggestions)
 
 
 def redact(
@@ -498,11 +699,15 @@ def redact(
     model_key: str | None = None,
     on_status: Callable[[str], None] | None = None,
     should_stop: Callable[[], bool] | None = None,
+    on_batch: Callable[[list[dict], int], None] | None = None,
+    start_index: int = 0,
+    max_workers: int | None = None,
 ) -> list[dict]:
-    """AI 智能脱敏：返回带字符偏移的标记建议，不直接改正文。
+    """AI 智能脱敏：多批并发推理、按序回调累计建议（不直接改正文/落盘）。
 
-    模型只负责指出「哪段原文属于哪个类别」，字符偏移由服务端在原文里定位，
-    避免模型给出错误下标把无关文字涂掉。
+    - 默认并发度 = 推理池 worker 数，on_batch(本次累计建议, 相对本列表已扫描句数) 严格按序回调；
+    - 单批解析失败记警告并跳过该批继续后面批次，只有全部批次失败才抛错，避免一批卡死整篇；
+    - 返回按原句顺序排好的带偏移建议。
     """
     if not runtime_available():
         raise RuntimeError(RUNTIME_MISSING_MSG)
@@ -510,73 +715,48 @@ def redact(
     if key not in LLM_MODELS:
         raise ValueError(f"未知的 AI 模型：{key}")
     cats = [c for c in categories if c.get("id")]
-    if not cats:
-        return []
-    placeholders = {
-        str(c.get("id")): (c.get("placeholder") or f"[{c.get('label') or c.get('id')}]")
-        for c in cats
-    }
     items = [s for s in sentences if str(s.get("text") or "").strip()]
-    if not items:
+    if not cats or not items:
         return []
 
+    import llm_pool
+    window = max(1, int(max_workers)) if max_workers else llm_pool.pool_size()
+    # 实测 qwen3-1.7b：12 句一批会漏中间句，6 句一批在召回与 prefill 开销间最均衡。
+    batch_size = 6
+    start_offset = max(0, min(int(start_index or 0), len(items)))
+    batches = [
+        (start_offset + off, items[start_offset + off:start_offset + off + batch_size])
+        for off in range(0, len(items) - start_offset, batch_size)
+    ]
+
     suggestions: list[dict] = []
-    for start in range(0, len(items), POLISH_BATCH):
-        if should_stop is not None and should_stop():
-            raise Cancelled()
-        batch = items[start:start + POLISH_BATCH]
-        if on_status:
-            on_status(f"正在扫描第 {start + 1}–{start + len(batch)} 句…")
-        raw = split_think(complete(
-            key,
-            _redact_messages(batch, cats),
-            should_stop,
-            on_status=on_status,
-            temperature=0.1,
-            top_p=0.9,
-            max_tokens=min(2048, max(256, len(batch) * 120)),
-        ))
-        if not raw:
-            continue
-        known = {str(i): s for i, s in enumerate(batch)}
-        for s in batch:
-            known[str(s["id"])] = s  # 兼容模型偶尔直接回传原句 hex id
-        for item in _parse_changes(raw):
-            sid = str(item.get("id") or "")
-            quote = str(item.get("quote") or "").strip()
-            category = str(item.get("category") or "")
-            original = known.get(sid)
-            if original is None or not quote or category not in placeholders:
-                continue
-            text = str(original.get("text") or "")
-            start_at = text.find(quote)
-            if start_at < 0:
-                # 模型偶尔会补标点或截断，逐字定位失败就跳过，绝不猜下标。
-                continue
-            suggestions.append({
-                "sentence_id": sid,
-                "index": int(original.get("index", 0)),
-                "start": start_at,
-                "end": start_at + len(quote),
-                "quote": quote,
-                "category_id": category,
-                "placeholder": placeholders[category],
-            })
-    # 同一句里重叠的建议只保留最长的那条，避免前端生成嵌套标记。
-    by_sentence: dict[str, list[dict]] = {}
-    for s in suggestions:
-        by_sentence.setdefault(s["sentence_id"], []).append(s)
-    result: list[dict] = []
-    for items in by_sentence.values():
-        items.sort(key=lambda x: (x["start"], -(x["end"] - x["start"])))
-        kept: list[dict] = []
-        for item in items:
-            if any(item["start"] < k["end"] and k["start"] < item["end"] for k in kept):
-                continue
-            kept.append(item)
-        result.extend(kept)
-    result.sort(key=lambda x: (x["index"], x["start"]))
-    return result
+    failed_batches = 0
+    batch_count = 0
+    last_error = ""
+
+    def _run_one(b: list[dict], st: int):
+        try:
+            return redact_batch(b, cats, key, should_stop=should_stop, on_status=None, start=st)
+        except _BatchParseError as e:
+            return e
+
+    for start, batch, res in _map_batches_ordered(batches, window, _run_one, should_stop):
+        batch_count += 1
+        if isinstance(res, _BatchParseError):
+            failed_batches += 1
+            last_error = str(res)
+            logger.warning("脱敏批次解析失败（第 %s 句起）：%s", start, res)
+            batch_sugs: list[dict] = []
+        else:
+            batch_sugs = res
+        suggestions.extend(batch_sugs)
+        if on_batch:
+            processed = min(start + len(batch), len(items))
+            on_batch(_dedup_redact_suggestions(list(suggestions)), processed)
+
+    if batch_count and failed_batches == batch_count:
+        raise RuntimeError(last_error or "AI 脱敏失败：模型输出无法解析")
+    return _dedup_redact_suggestions(suggestions)
 
 
 def _engine(

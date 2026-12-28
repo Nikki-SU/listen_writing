@@ -539,4 +539,6 @@ export type RedactionSuggestion = {
   quote: string
   category_id: string
   placeholder: string
+  category_name?: string
+  color?: string
 }

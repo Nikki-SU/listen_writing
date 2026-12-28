@@ -204,6 +204,7 @@ def _ai_jobs_overview() -> dict:
                 "message": job.get("message", ""),
                 "error": job.get("error", ""),
                 "count": len(job.get("suggestions") or []) if not key.startswith("resegment:") else len(job.get("sentences") or []),
+                # kind 由 key 前缀决定：polish / resegment / redact
             }))
     for key, snap in snapshots:
         if snap["status"] == "idle" or ":" not in key:
@@ -277,6 +278,28 @@ def _ai_job_decide(key: str, sentence_id: str) -> dict:
                 if s.get("sentence_id") != sentence_id
             ]
     return _ai_job_get(key)
+
+
+def _redact_sug_key(s: dict) -> str:
+    return f"{s.get('sentence_id')}:{int(s.get('start') or 0)}:{int(s.get('end') or 0)}"
+
+
+def _redact_job_dismiss(key: str, keys: list, all_items: bool = False) -> dict:
+    """脱敏建议被采纳/忽略后同步从后台任务里移除，防止下一次轮询又把它们塞回列表。"""
+    with _ai_jobs_lock:
+        job = _ai_jobs.get(key)
+        if job is not None:
+            decided = job.setdefault("decided_keys", set())
+            current = job.get("suggestions") or []
+            if all_items:
+                decided.update(_redact_sug_key(s) for s in current)
+                job["suggestions"] = []
+            else:
+                wanted = {str(k) for k in (keys or []) if k}
+                decided.update(wanted)
+                job["suggestions"] = [s for s in current if _redact_sug_key(s) not in wanted]
+    return _ai_job_get(key)
+
 
 # 引擎按设置里的模型档位缓存：换档才重建，重复转写不必反复加载模型。
 _engine_lock = threading.Lock()
@@ -2008,6 +2031,11 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"categories": storage.get_redaction_categories(m[0])})
             return
 
+        m = _match(path, r"^/api/projects/([^/]+)/recordings/([^/]+)/redactions/suggest$")
+        if m:
+            self._send_json(_ai_job_get(_ai_job_key(m[0], m[1], "redact")))
+            return
+
         m = _match(path, r"^/api/projects/([^/]+)/recordings/([^/]+)/redactions$")
         if m:
             if storage.get_recording(*m) is None:
@@ -3448,10 +3476,14 @@ class Handler(BaseHTTPRequestHandler):
             if start < 0 or end > len(text) or start >= end:
                 self._send_json({"error": "标记位置超出句子范围"}, status=400)
                 return
-            if any(
+            overlap = any(
                 m.get("sentence_id") == sid and start < int(m.get("end", 0)) and end > int(m.get("start", 0))
                 for m in marks
-            ):
+            )
+            if overlap:
+                # 批量采纳 AI 建议时允许跳过与已有标记重叠的项，不让一条重叠拖死整批采纳。
+                if data.get("skip_overlap"):
+                    continue
                 self._send_json({"error": "与已有脱敏标记重叠"}, status=400)
                 return
 
@@ -3479,6 +3511,10 @@ class Handler(BaseHTTPRequestHandler):
                 "after": mark["placeholder"],
             })
 
+        if not added and data.get("skip_overlap"):
+            current_v = storage.ensure_current_version(project_id, recording_id) or {}
+            self._send_json({"marks": marks, "version": None, "current": current_v.get("current", "")})
+            return
         order = {s["id"]: s["index"] for s in sentences}
         marks.sort(key=lambda m: (order.get(m.get("sentence_id", ""), 0), int(m.get("start", 0))))
         storage.save_redactions(project_id, recording_id, marks)
@@ -3701,6 +3737,11 @@ class Handler(BaseHTTPRequestHandler):
         if running:
             self._send_json({"error": "这条录音正在转写，等转写结束（或失败）后再删除"}, status=409)
             return
+        with _ai_jobs_lock:
+            for kind in ("polish", "resegment", "redact"):
+                j = _ai_jobs.get(_ai_job_key(project_id, recording_id, kind))
+                if j and j.get("status") == "running":
+                    j["cancel"] = True
         if not storage.delete_recording(project_id, recording_id):
             self._send_json({"error": "recording not found"}, status=404)
             return
@@ -4236,7 +4277,12 @@ class Handler(BaseHTTPRequestHandler):
         })
 
     def _suggest_redactions(self, project_id: str, recording_id: str):
-        """AI 智能脱敏：只返回带偏移的建议，用户确认后走既有 addRedactions 落盘。"""
+        """AI 智能脱敏：后台并发任务，立即返回任务快照供前端轮询。
+
+        - 边扫边把建议写进 job，前端逐批看到，不必干等整篇跑完；
+        - 只出建议不落盘；用户确认后走 addRedactions 写入，并用 dismiss 接口把已处理项从任务里移除；
+        - 切录音再切回可凭 GET 轮询恢复运行进度与已出建议；停止后保留部分结果，再点从断点续扫。
+        """
         recording = storage.get_recording(project_id, recording_id)
         if recording is None:
             self._send_json({"error": "recording not found"}, status=404)
@@ -4279,17 +4325,92 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         sentences = storage.load_sentences(project_id, recording_id)
-        if not sentences:
+        items = [s for s in sentences if str(s.get("text") or "").strip()]
+        if not items:
             self._send_json({"error": "没有可检查的句子"}, status=409)
             return
 
-        try:
-            suggestions = llm.redact(sentences, categories, model_key)
-        except Exception as e:  # noqa: BLE001 - 下载/推理失败原因要原样告知用户
-            self._send_json({"error": f"AI 脱敏失败：{e}"}, status=503)
+        key = _ai_job_key(project_id, recording_id, "redact")
+        if _ai_jobs_running(key):
+            self._send_json(_ai_job_get(key), status=202)
             return
 
-        self._send_json({"suggestions": suggestions, "model": model_key})
+        cat_sig = ",".join(sorted(str(c["id"]) for c in categories))
+        total = len(items)
+        start = 0
+        seed: list[dict] = []
+        decided_keys: set[str] = set()
+        with _ai_jobs_lock:
+            old = _ai_jobs.get(key)
+            if (
+                old
+                and old.get("status") == "cancelled"
+                and 0 < int(old.get("processed") or 0) < total
+                and old.get("cat_sig") == cat_sig
+            ):
+                start = int(old["processed"])
+                seed = list(old.get("suggestions") or [])
+                decided_keys = set(old.get("decided_keys") or set())
+        remaining = items[start:]
+        job = {
+            "status": "running",
+            "processed": start,
+            "total": total,
+            "message": f"从第 {start + 1} 句继续扫描…" if start else "正在准备脱敏扫描…",
+            "model": model_key,
+            "error": "",
+            "suggestions": list(seed),
+            "cancel": False,
+            "decided_keys": decided_keys,
+            "cat_sig": cat_sig,
+        }
+        with _ai_jobs_lock:
+            _ai_jobs[key] = job
+
+        def on_batch(found: list[dict], processed: int) -> None:
+            with _ai_jobs_lock:
+                decided_now = job.get("decided_keys") or set()
+                merged = seed + list(found)
+                job["suggestions"] = [s for s in merged if _redact_sug_key(s) not in decided_now]
+                done = start + processed
+                job["processed"] = done
+                job["message"] = f"已扫描 {done}/{total} 句，找到 {len(job['suggestions'])} 处待确认敏感信息"
+
+        def run() -> None:
+            try:
+                llm.redact(
+                    remaining, categories, model_key, None,
+                    should_stop=lambda: job.get("cancel", False),
+                    on_batch=on_batch,
+                )
+            except llm.Cancelled:
+                with _ai_jobs_lock:
+                    job["status"] = "cancelled"
+                    job["message"] = (
+                        f"已停止，保留 {len(job.get('suggestions') or [])} 处待确认建议；"
+                        f"再点「AI 识别敏感信息」从第 {job['processed'] + 1} 句继续"
+                    )
+                return
+            except Exception as e:  # noqa: BLE001 - 推理失败原因原样告知用户
+                with _ai_jobs_lock:
+                    job["status"] = "error"
+                    job["error"] = f"AI 脱敏失败：{e}"
+                return
+            with _ai_jobs_lock:
+                decided_now = job.get("decided_keys") or set()
+                # on_batch 最后一次回调已把 seed+found 写进 suggestions；再过滤一次已采纳/忽略项即可。
+                job["suggestions"] = [
+                    s for s in job.get("suggestions") or [] if _redact_sug_key(s) not in decided_now
+                ]
+                job["processed"] = total
+                job["status"] = "done"
+                job["message"] = (
+                    f"扫描完成，找到 {len(job['suggestions'])} 处待确认敏感信息"
+                    if job["suggestions"] else "扫描完成，没有发现匹配已启用类别的敏感片段"
+                )
+
+        threading.Thread(target=run, daemon=True).start()
+        self._send_json(_ai_job_get(key), status=202)
 
     def _update_redaction_categories(self, project_id: str):
         """项目级脱敏类别模板：增删、改名、改占位符、启停。"""
@@ -4908,6 +5029,23 @@ class Handler(BaseHTTPRequestHandler):
             self._add_redactions(*m)
             return
 
+        m = _match(path, r"^/api/projects/([^/]+)/recordings/([^/]+)/redactions/suggest/cancel$")
+        if m:
+            self._send_json(_ai_job_cancel(_ai_job_key(m[0], m[1], "redact")))
+            return
+
+        m = _match(path, r"^/api/projects/([^/]+)/recordings/([^/]+)/redactions/suggest/dismiss$")
+        if m:
+            data = self._read_json_body()
+            if data is None:
+                return
+            self._send_json(_redact_job_dismiss(
+                _ai_job_key(m[0], m[1], "redact"),
+                data.get("keys") or [],
+                bool(data.get("all")),
+            ))
+            return
+
         m = _match(path, r"^/api/projects/([^/]+)/recordings/([^/]+)/polish/dismiss$")
         if m:
             data = self._read_json_body()
@@ -5180,7 +5318,7 @@ class Handler(BaseHTTPRequestHandler):
             # 先让这个项目里还在跑的 AI 任务停下，否则线程会在删除后把目录又写回来。
             with _ai_jobs_lock:
                 for key, job in _ai_jobs.items():
-                    if key.startswith((f"polish:{pid}/", f"resegment:{pid}/")):
+                    if key.startswith((f"polish:{pid}/", f"resegment:{pid}/", f"redact:{pid}/")):
                         job["cancel"] = True
             storage.delete_project(pid)
             self._send_json({"status": "deleted"})

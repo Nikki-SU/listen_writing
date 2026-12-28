@@ -804,12 +804,13 @@ export async function addRedactions(
   projectId: string,
   recordingId: string,
   marks: RedactionInput[],
+  skipOverlap = false,
 ): Promise<{ marks: RedactionMark[]; current: string }> {
   return json(
     await fetch(`${BACKEND}/api/projects/${projectId}/recordings/${recordingId}/redactions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ marks }),
+      body: JSON.stringify({ marks, skip_overlap: skipOverlap }),
     }),
   )
 }
@@ -1525,12 +1526,23 @@ export async function stopTranscribe(
   )
 }
 
-/** AI 智能脱敏建议（不直接改正文）。 */
+/** AI 智能脱敏任务快照（后台并发跑，轮询增量返回建议）。 */
+export type RedactJob = {
+  status: 'idle' | 'running' | 'done' | 'error' | 'cancelled'
+  processed: number
+  total: number
+  message: string
+  model: string
+  error: string
+  suggestions: RedactionSuggestion[]
+}
+
+/** 启动（或恢复）AI 智能脱敏：立即返回任务快照，用 fetchRedactJob 轮询增量结果。 */
 export async function suggestRedactions(
   projectId: string,
   recordingId: string,
   model?: string,
-): Promise<{ suggestions: RedactionSuggestion[]; model: string }> {
+): Promise<RedactJob> {
   return json(
     await fetch(
       `${BACKEND}/api/projects/${projectId}/recordings/${recordingId}/redactions/suggest`,
@@ -1540,6 +1552,37 @@ export async function suggestRedactions(
         body: JSON.stringify({ model }),
       },
     ),
+  )
+}
+
+export async function fetchRedactJob(projectId: string, recordingId: string): Promise<RedactJob> {
+  return json(
+    await fetch(`${BACKEND}/api/projects/${projectId}/recordings/${recordingId}/redactions/suggest`),
+  )
+}
+
+export async function cancelRedactJob(projectId: string, recordingId: string): Promise<RedactJob> {
+  return json(
+    await fetch(`${BACKEND}/api/projects/${projectId}/recordings/${recordingId}/redactions/suggest/cancel`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    }),
+  )
+}
+
+export async function dismissRedactSuggestions(
+  projectId: string,
+  recordingId: string,
+  keys: string[],
+  all = false,
+): Promise<RedactJob> {
+  return json(
+    await fetch(`${BACKEND}/api/projects/${projectId}/recordings/${recordingId}/redactions/suggest/dismiss`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ keys, all }),
+    }),
   )
 }
 

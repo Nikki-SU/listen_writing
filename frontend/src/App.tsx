@@ -138,14 +138,19 @@ export default function App() {
     return () => { alive = false; clearInterval(timer) }
   }, [])
 
-  function jumpToBackgroundTask(pid: string, rid: string) {
+  function jumpToBackgroundTask(pid: string, rid: string, kind?: string) {
     setBgOpen(false)
     setWorkspaceMode('transcript')
+    const openPanel = () => {
+      if (kind === 'redact') window.dispatchEvent(new CustomEvent('lw:open-redact-panel'))
+    }
     if (pid === projectId) {
       setRecordingId(rid)
+      window.setTimeout(openPanel, 60)
     } else {
       setProjectId(pid)
-      window.setTimeout(() => setRecordingId(rid), 150)
+      window.setTimeout(() => { setRecordingId(rid) }, 150)
+      window.setTimeout(openPanel, 450)
     }
   }
 
@@ -893,12 +898,12 @@ export default function App() {
                   {runningAi.map((j) => (
                     <div
                       key={`${j.kind}:${j.project_id}/${j.recording_id}`}
-                      onClick={() => jumpToBackgroundTask(j.project_id, j.recording_id)}
+                      onClick={() => jumpToBackgroundTask(j.project_id, j.recording_id, j.kind)}
                       style={{ padding: '7px 8px', borderRadius: 6, cursor: 'pointer', borderBottom: '1px solid var(--line)' }}
                       title="点击跳转到该录音并打开任务面板"
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                        <span style={{ fontWeight: 600 }}>{j.kind === 'polish' ? 'AI 纠错' : '合并断句'} · {j.recording_name}</span>
+                        <span style={{ fontWeight: 600 }}>{j.kind === 'polish' ? 'AI 纠错' : j.kind === 'redact' ? 'AI 脱敏' : '合并断句'} · {j.recording_name}</span>
                         <span style={{ color: 'var(--primary)' }}>{j.processed}/{j.total || '…'} 句</span>
                       </div>
                       <div style={{ color: 'var(--text-muted)', fontSize: 11, marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -925,18 +930,18 @@ export default function App() {
                   {recentFinished.map((j) => (
                     <div
                       key={`fin:${j.kind}:${j.project_id}/${j.recording_id}`}
-                      onClick={() => jumpToBackgroundTask(j.project_id, j.recording_id)}
+                      onClick={() => jumpToBackgroundTask(j.project_id, j.recording_id, j.kind)}
                       style={{ padding: '6px 8px', borderRadius: 6, cursor: 'pointer', color: 'var(--text-secondary)' }}
                       title="点击查看该任务的结果/状态"
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                        <span>{j.kind === 'polish' ? 'AI 纠错' : '合并断句'} · {j.recording_name}</span>
+                        <span>{j.kind === 'polish' ? 'AI 纠错' : j.kind === 'redact' ? 'AI 脱敏' : '合并断句'} · {j.recording_name}</span>
                         <span style={{ fontSize: 11, color: j.status === 'error' ? 'var(--danger)' : 'var(--text-muted)' }}>
                           {j.status === 'done' ? '已完成' : j.status === 'cancelled' ? '已停止' : j.status === 'error' ? '出错' : j.status}
                         </span>
                       </div>
                       <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                        {j.kind === 'polish' ? `建议/标记 ${j.count} 条` : `预览 ${j.count} 句`} · 点击打开查看
+                        {j.kind === 'polish' ? `建议/标记 ${j.count} 条` : j.kind === 'redact' ? `待确认建议 ${j.count} 处` : `预览 ${j.count} 句`} · 点击打开查看
                       </div>
                     </div>
                   ))}
@@ -1672,6 +1677,9 @@ function TranscriptPanel({
   const [aiSuggesting, setAiSuggesting] = useState(false)
   const [aiSuggestions, setAiSuggestions] = useState<RedactionSuggestion[]>([])
   const [aiError, setAiError] = useState('')
+  const [redactProgress, setRedactProgress] = useState<{ processed: number; total: number; message: string } | null>(null)
+  const [redactPreview, setRedactPreview] = useState(false)
+  const [redactCancelling, setRedactCancelling] = useState(false)
   // AI 语义纠错：建议列表、运行时的可用性、模型名；运行不可用时按钮置灰。
   const [polishOpen, setPolishOpen] = useState(false)
   const [polishing, setPolishing] = useState(false)
@@ -1726,6 +1734,21 @@ function TranscriptPanel({
   useEffect(() => {
     setRoster(detail.speakers ?? [])
   }, [detail.speakers])
+
+  // 从顶栏「后台任务」点击当前录音的 AI 脱敏任务时，直接展开脱敏面板并拉最新进度。
+  useEffect(() => {
+    const handler = () => {
+      setRedactMode(true)
+      api.fetchRedactJob(projectId, recordingId)
+        .then((job) => {
+          if (job.status !== 'idle') applyRedactJob(job)
+        })
+        .catch(() => null)
+    }
+    window.addEventListener('lw:open-redact-panel', handler)
+    return () => window.removeEventListener('lw:open-redact-panel', handler)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, recordingId])
 
   // 进入脱敏态才取类别模板：平时不打扰；模板是项目级，切换录音仍一致。
   useEffect(() => {
@@ -2099,11 +2122,29 @@ function TranscriptPanel({
   useEffect(() => {
     let cancelled = false
     async function restore() {
-      const [pj, rj] = await Promise.all([
+      const [pj, rj, dj] = await Promise.all([
         api.fetchPolishJob(projectId, recordingId).catch(() => null),
         api.fetchResegmentJob(projectId, recordingId).catch(() => null),
+        api.fetchRedactJob(projectId, recordingId).catch(() => null),
       ])
       if (cancelled) return
+      const redactHasWork = Boolean(dj && (dj.status === 'running' || (dj.suggestions?.length ?? 0) > 0))
+      if (dj && redactHasWork) {
+        setRedactMode(true)
+        setRedactPreview(false)
+        setAiSuggestions(dj.suggestions ?? [])
+        setRedactProgress({ processed: dj.processed, total: dj.total, message: dj.message || '' })
+        setAiSuggesting(dj.status === 'running')
+        setRedactCancelling(dj.status === 'running' && dj.message === '正在停止…')
+        setAiError(dj.status === 'error' ? dj.error || 'AI 脱敏失败' : '')
+      } else {
+        setAiSuggesting(false)
+        setRedactCancelling(false)
+        setAiSuggestions([])
+        setRedactProgress(null)
+        setRedactPreview(false)
+        setAiError('')
+      }
       const polishHasWork = Boolean(pj && (pj.status === 'running' || (pj.suggestions?.length ?? 0) > 0))
       const resegRunning = Boolean(rj && rj.status === 'running')
       if (pj && polishHasWork) {
@@ -2134,9 +2175,10 @@ function TranscriptPanel({
         setResegPreview(null)
         setResegDone(false)
       }
-      // 若断句在跑但纠错有结果优先显示了纠错，给一条轻提示让用户知道另一个也在后台跑（工具栏两个按钮均可一键切换面板）
-      if (polishHasWork && resegRunning) {
-        setAiNotice('AI 纠错和 AI 整理断句正在后台同时进行，点顶部对应按钮可切换查看各自面板。')
+      // 若多个 AI 任务同时在后台跑，给一条轻提示让用户知道（工具栏对应按钮均可一键切换查看）
+      const runningCount = (pj?.status === 'running' ? 1 : 0) + (resegRunning ? 1 : 0) + (dj?.status === 'running' ? 1 : 0)
+      if (runningCount >= 2) {
+        setAiNotice('多项 AI 任务正在后台同时进行（纠错/断句/脱敏互不影响），点顶部对应按钮或右上角「后台任务」可切换查看。')
       }
     }
     void restore()
@@ -2474,8 +2516,8 @@ function TranscriptPanel({
     return selectionRangeById(`stext-${s.id}`)
   }
 
-  async function markSelection(s: Sentence) {
-    if (!redactMode) return
+  async   function markSelection(s: Sentence) {
+    if (!redactMode || redactPreview) return
     const cat = categories.find((c) => c.id === activeCat && c.enabled)
     if (!cat) {
       onError('请先选择一个脱敏类别')
@@ -2528,17 +2570,68 @@ function TranscriptPanel({
     }
   }
 
-  async function suggestAiRedactions() {
-    setAiSuggesting(true)
-    setAiError('')
-    try {
-      const res = await api.suggestRedactions(projectId, recordingId)
-      setAiSuggestions(res.suggestions)
-      if (res.suggestions.length === 0) setAiError('没有发现匹配已启用类别的敏感片段。')
-    } catch (e) {
-      setAiError(String(e))
-    } finally {
+  const redactSugKey = (x: { sentence_id: string; start: number; end: number }) =>
+    `${x.sentence_id}:${x.start}:${x.end}`
+
+  function applyRedactJob(job: api.RedactJob) {
+    setAiSuggestions(job.suggestions ?? [])
+    setRedactProgress({ processed: job.processed, total: job.total, message: job.message || '' })
+    if (job.status === 'running') {
+      setAiSuggesting(true)
+      setRedactCancelling(job.message === '正在停止…')
+      setAiError('')
+    } else {
       setAiSuggesting(false)
+      setRedactCancelling(false)
+      setAiError(job.status === 'error' ? job.error || 'AI 脱敏失败' : '')
+    }
+  }
+
+  async function suggestAiRedactions() {
+    setRedactPreview(false)
+    setAiError('')
+    setAiSuggesting(true)
+    try {
+      const job = await api.suggestRedactions(projectId, recordingId)
+      applyRedactJob(job)
+    } catch (e) {
+      setAiSuggesting(false)
+      setAiError(String(e).replace(/^Error:\s*/, ''))
+    }
+  }
+
+  // 脱敏轮询由 effect 托管：切走/退出脱敏面板只停前端轮询，后端任务继续后台跑；
+  // 切回来重新挂载后由恢复逻辑拉取最新快照并自动接着轮询。
+  useEffect(() => {
+    if (!aiSuggesting) return
+    let alive = true
+    async function tick() {
+      try {
+        const job = await api.fetchRedactJob(projectId, recordingId)
+        if (!alive) return
+        applyRedactJob(job)
+        if (job.status === 'running') timer = setTimeout(() => void tick(), 700)
+      } catch {
+        if (alive) timer = setTimeout(() => void tick(), 1500)
+      }
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined = setTimeout(() => void tick(), 400)
+    return () => {
+      alive = false
+      if (timer) clearTimeout(timer)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, recordingId, aiSuggesting])
+
+  async function stopRedactSuggestions() {
+    setRedactCancelling(true)
+    setRedactProgress((p) => (p ? { ...p, message: '正在停止…' } : { processed: 0, total: 0, message: '正在停止…' }))
+    try {
+      const job = await api.cancelRedactJob(projectId, recordingId)
+      setRedactProgress({ processed: job.processed, total: job.total, message: job.message || '正在停止…' })
+    } catch (e) {
+      setRedactCancelling(false)
+      onError(`停止脱敏识别失败：${String(e)}`)
     }
   }
 
@@ -2554,15 +2647,26 @@ function TranscriptPanel({
           end: x.end,
           category_id: x.category_id,
         })),
+        true, // 跳过与已有标记重叠的条目，不让一条重叠拖死整批采纳
       )
       setMarks(res.marks)
-      setVersion(res.current || version)
-      const done = new Set(items.map((x) => `${x.sentence_id}:${x.start}:${x.end}`))
-      setAiSuggestions((list) => list.filter((x) => !done.has(`${x.sentence_id}:${x.start}:${x.end}`)))
+      if (res.current) setVersion(res.current)
+      const keys = items.map(redactSugKey)
+      const done = new Set(keys)
+      setAiSuggestions((list) => list.filter((x) => !done.has(redactSugKey(x))))
+      // 同步从后端任务里移除，避免 700ms 后轮询又把已采纳的建议塞回来
+      api.dismissRedactSuggestions(projectId, recordingId, keys).catch(() => null)
       onError('')
     } catch (e) {
-      onError(`采纳 AI 建议失败：${String(e)}`)
+      onError(`采纳 AI 建议失败：${String(e).replace(/^Error:\s*/, '')}`)
     }
+  }
+
+  function ignoreAiRedactions(items: RedactionSuggestion[]) {
+    const keys = items.map(redactSugKey)
+    const skip = new Set(keys)
+    setAiSuggestions((list) => list.filter((x) => !skip.has(redactSugKey(x))))
+    if (keys.length) api.dismissRedactSuggestions(projectId, recordingId, keys).catch(() => null)
   }
 
   function openCategoryPanel() {
@@ -2592,6 +2696,10 @@ function TranscriptPanel({
       marks.filter((m) => m.sentence_id === s.id),
       redactMode,
       (m) => { void removeMark(m) },
+      {
+        pending: redactMode ? aiSuggestions.filter((x) => x.sentence_id === s.id) : [],
+        preview: redactMode && redactPreview,
+      },
     )
   }
 
@@ -2769,12 +2877,12 @@ function TranscriptPanel({
               className="text-tool"
               style={{
                 background: redactMode ? 'var(--warning-soft)' : 'var(--surface)',
-                borderColor: redactMode ? 'var(--warning)' : 'var(--line-strong)',
-                color: redactMode ? 'var(--warning)' : 'var(--text-secondary)',
+                borderColor: redactMode ? 'var(--warning)' : aiSuggesting ? 'var(--primary)' : 'var(--line-strong)',
+                color: redactMode ? 'var(--warning)' : aiSuggesting ? 'var(--primary)' : 'var(--text-secondary)',
               }}
-              title="进入脱敏态：选中文字后点类别即可标记；导出时替换为占位符"
+              title={aiSuggesting && !redactMode ? 'AI 脱敏正在后台识别中，点击打开查看实时进度与建议' : '进入脱敏态：选中文字即可标记；AI 识别只给建议，确认后写入，导出时替换为占位符'}
             >
-              {redactMode ? '退出脱敏' : '脱敏'}
+              {redactMode ? '退出脱敏' : aiSuggesting ? '脱敏（识别中）' : '脱敏'}
             </button>
           )}
 
@@ -3068,13 +3176,42 @@ function TranscriptPanel({
                 title={
                   llmReady === false
                     ? 'AI 运行时未安装，请先运行启动器安装组件'
-                    : '用本地 AI 找出敏感片段，确认后才写入'
+                    : '多批并发扫描，边扫边在正文用虚线标出建议；切到别的录音也会继续在后台跑'
                 }
                 style={{ fontSize: 12, padding: '2px 10px', color: llmReady === false ? 'var(--text-faint)' : 'var(--primary)' }}
               >
-                {aiSuggesting ? 'AI 识别中…' : 'AI 识别敏感信息'}
+                {aiSuggesting
+                  ? `AI 识别中 ${redactProgress?.processed ?? 0}/${redactProgress?.total || '…'}`
+                  : redactProgress?.message.startsWith('已停止') ? '继续识别（从断点）' : 'AI 识别敏感信息'}
               </button>
-              <span style={{ color: 'var(--text-muted)' }}>选中文字即标记；点彩色文字移除</span>
+              {aiSuggesting && (
+                <button
+                  onClick={() => void stopRedactSuggestions()}
+                  disabled={redactCancelling}
+                  style={{ fontSize: 12, padding: '2px 10px', color: 'var(--danger)', borderColor: 'var(--danger-line)' }}
+                >
+                  {redactCancelling ? '正在停止…' : '停止识别'}
+                </button>
+              )}
+              <button
+                onClick={() => setRedactPreview((v) => !v)}
+                disabled={!redactPreview && marks.length === 0}
+                title={marks.length === 0 ? '先手动标记或采纳 AI 建议后，可预览导出时的占位符替换效果' : '查看已确认标记被替换成占位符后的效果'}
+                style={{
+                  fontSize: 12,
+                  padding: '2px 10px',
+                  color: redactPreview ? 'var(--warning)' : marks.length ? 'var(--text-secondary)' : 'var(--text-faint)',
+                  borderColor: redactPreview ? 'var(--warning)' : 'var(--line-strong)',
+                  background: redactPreview ? 'var(--warning-soft)' : 'var(--surface)',
+                }}
+              >
+                {redactPreview ? '退出预览' : '预览替换效果'}
+              </button>
+              <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>
+                {redactPreview
+                  ? '预览中：已标记处显示为导出占位符（退出预览可继续划词标记）'
+                  : '选中文字即标记；点实线底纹移除；虚线底纹为待确认建议'}
+              </span>
             </div>
 
             {llmReady === false && (
@@ -3083,8 +3220,31 @@ function TranscriptPanel({
               </div>
             )}
 
+            {redactProgress && (aiSuggesting || redactProgress.message) && (
+              <div style={{ marginTop: 6, fontSize: 11, color: aiSuggesting ? 'var(--primary)' : 'var(--text-muted)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                  <span>{redactProgress.message || '正在扫描…'}</span>
+                  {redactProgress.total > 0 && (
+                    <span>{Math.min(100, Math.round((redactProgress.processed / redactProgress.total) * 100))}%</span>
+                  )}
+                </div>
+                {aiSuggesting && redactProgress.total > 0 && (
+                  <div style={{ marginTop: 4, height: 4, borderRadius: 2, background: 'var(--surface-sunken)', overflow: 'hidden' }}>
+                    <div
+                      style={{
+                        width: `${Math.min(100, Math.round((redactProgress.processed / redactProgress.total) * 100))}%`,
+                        height: '100%',
+                        background: 'var(--primary)',
+                        transition: 'width .3s ease',
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
             {aiError && (
-              <div style={{ marginTop: 6, fontSize: 11, color: aiSuggestions.length ? 'var(--text-muted)' : 'var(--danger)' }}>
+              <div style={{ marginTop: 6, fontSize: 11, color: 'var(--danger)' }}>
                 {aiError}
               </div>
             )}
@@ -3094,16 +3254,16 @@ function TranscriptPanel({
                 style={{
                   marginTop: 8,
                   border: '1px solid var(--warning)',
-                  background: 'var(--warning)',
+                  background: 'var(--warning-soft)',
                   borderRadius: 8,
                   padding: 10,
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-                  <span style={{ fontSize: 12, color: 'var(--warning)', fontWeight: 600 }}>
-                    AI 找到 {aiSuggestions.length} 处敏感信息
+                  <span style={{ fontSize: 12, color: 'var(--text-primary)', fontWeight: 600 }}>
+                    AI 已找到 {aiSuggestions.length} 处待确认敏感信息
                   </span>
-                  <span style={{ fontSize: 11, color: 'var(--warning)' }}>逐条确认后才会写入</span>
+                  <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>正文虚线处同步标出，采纳后才写入标记</span>
                   <button
                     onClick={() => void acceptAiRedactions(aiSuggestions)}
                     style={{ marginLeft: 'auto', fontSize: 11, padding: '2px 8px' }}
@@ -3111,13 +3271,13 @@ function TranscriptPanel({
                     全部采纳
                   </button>
                   <button
-                    onClick={() => setAiSuggestions([])}
+                    onClick={() => ignoreAiRedactions(aiSuggestions)}
                     style={{ fontSize: 11, padding: '2px 8px' }}
                   >
-                    清空
+                    清空列表
                   </button>
                 </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 260, overflowY: 'auto' }}>
                   {aiSuggestions.map((item) => (
                     <div
                       key={`${item.sentence_id}:${item.start}:${item.end}`}
@@ -3126,10 +3286,16 @@ function TranscriptPanel({
                       <span style={{ color: 'var(--text-muted)', fontSize: 11, flexShrink: 0 }}>
                         第 {item.index + 1} 句
                       </span>
-                      <span style={{ color: 'var(--danger)', background: 'var(--danger-soft)', borderRadius: 3, padding: '0 4px' }}>
+                      <span
+                        onClick={() => document.getElementById(`sentence-${item.sentence_id}`)?.scrollIntoView({ block: 'center' })}
+                        title="点击跳到正文对应句子"
+                        style={{ color: 'var(--danger)', background: 'var(--danger-soft)', borderRadius: 3, padding: '0 4px', cursor: 'pointer' }}
+                      >
                         {item.quote}
                       </span>
-                      <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>→ {item.placeholder}</span>
+                      <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>
+                        {item.category_name ? `${item.category_name} → ` : ''}{item.placeholder}
+                      </span>
                       <button
                         onClick={() => void acceptAiRedactions([item])}
                         style={{ marginLeft: 'auto', fontSize: 11, padding: '1px 8px' }}
@@ -3137,18 +3303,7 @@ function TranscriptPanel({
                         采纳
                       </button>
                       <button
-                        onClick={() =>
-                          setAiSuggestions((list) =>
-                            list.filter(
-                              (x) =>
-                                !(
-                                  x.sentence_id === item.sentence_id &&
-                                  x.start === item.start &&
-                                  x.end === item.end
-                                ),
-                            ),
-                          )
-                        }
+                        onClick={() => ignoreAiRedactions([item])}
                         style={{ fontSize: 11, padding: '1px 8px' }}
                       >
                         忽略
