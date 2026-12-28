@@ -963,14 +963,12 @@ def resegment(
     on_status: Callable[[str], None] | None = None,
     on_batch: Callable[[list[dict], int], None] | None = None,
     should_stop: Callable[[], bool] | None = None,
+    max_workers: int | None = None,
 ) -> list[dict]:
-    """AI 断句整理：把 ASR 的碎片合并成可读句子，返回整份新句子列表。
+    """AI 断句整理：多批并发推理、按序拼接并回调预览，返回整份新句子列表。
 
-    服务端校验每个 id 恰好用一次且顺序不变；模型只提议分组与标点，
-    文字内容仍以原文为准，避免长文整理时悄悄改写事实。
-    模型只肯给「一个碎片一组」时视为没合并，剩下的碎片按停顿/长度规则继续并，
-    保证最终每句都以句末标点结束（不会把逗号留在句尾）。
-    `on_batch(已整理的句子, 已处理片段数)` 每批回调，供接口边跑边吐预览。
+    手动「AI 整理断句」与协作断句统一从这里走并发引擎：多个批次同时送进不同推理 worker，
+    结果严格按原顺序拼接、on_batch(累计预览句, 已处理片段数) 按序回调，顺序与内容均不跳跃。
     """
     if not runtime_available():
         raise RuntimeError(RUNTIME_MISSING_MSG)
@@ -982,9 +980,17 @@ def resegment(
     if len(items) <= 1:
         return sentences
 
+    import llm_pool
+    window = max(1, int(max_workers)) if max_workers else llm_pool.pool_size()
+    # 并发模式用适中批大小（16 句），避免单批 60 句生成过慢拖累并行节奏
+    batch_size = min(16, RESEGMENT_BATCH) if window > 1 else RESEGMENT_BATCH
+    batches = [(off, items[off:off + batch_size]) for off in range(0, len(items), batch_size)]
+
+    def _run_one(b: list[dict], st: int):
+        return resegment_batch(b, key, should_stop=should_stop, on_status=None, start=st)
+
     result: list[dict] = []
-    for start, batch in _batches(items, RESEGMENT_BATCH, RESEGMENT_FIRST_BATCH):
-        batch_out = resegment_batch(batch, key, should_stop=should_stop, on_status=on_status, start=start)
+    for start, batch, batch_out in _map_batches_ordered(batches, window, _run_one, should_stop):
         result.extend(batch_out)
         if on_batch:
             partial = [{**s, "index": i} for i, s in enumerate(result)]
@@ -993,7 +999,6 @@ def resegment(
     for i, s in enumerate(result):
         s["index"] = i
     return result
-
 
 # 语气词是访谈数据本身，纠错可以改错字但不能把它们删掉。
 # 小模型即使收到「保留语气词」的指令，仍常顺手把口语清理掉，这里做硬性拦截。
@@ -1021,6 +1026,56 @@ def _safe_polish(before: str, after: str) -> bool:
 
 class _BatchParseError(Exception):
     pass
+
+
+def _map_batches_ordered(
+    batches: list[tuple[int, list[dict]]],
+    window: int,
+    fn: Callable[[list[dict], int], object],
+    should_stop: Callable[[], bool] | None = None,
+):
+    """滚动窗口并发执行多批任务，但严格按批次顺序 yield (start, batch, result)。
+
+    - fn 在各线程中调用 llm.complete（阻塞读子进程管道时释放 GIL，绑定不同推理子进程真并发）；
+    - 消费端按批次序号 0,1,2… 顺序取结果，因此回调、预览拼接、断点游标永远连续不乱序；
+    - 停止时未开始的 future 直接取消，已在跑的批次靠共同 should_stop 立即终止对应推理 worker。
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    if window <= 1 or len(batches) <= 1:
+        for st, b in batches:
+            if should_stop and should_stop():
+                raise Cancelled()
+            yield st, b, fn(b, st)
+        return
+
+    ex = ThreadPoolExecutor(max_workers=window)
+    futs: dict[int, object] = {}
+    sub = 0
+    com = 0
+    n = len(batches)
+    try:
+        while com < n:
+            while sub < n and (sub - com) < window:
+                st, b = batches[sub]
+                futs[sub] = ex.submit(fn, b, st)
+                sub += 1
+            if should_stop and should_stop() and com not in futs:
+                return
+            res = futs[com].result()
+            del futs[com]
+            st, b = batches[com]
+            com += 1
+            yield st, b, res
+            if should_stop and should_stop():
+                return
+    finally:
+        for f in futs.values():
+            try:
+                f.cancel()
+            except Exception:
+                pass
+        ex.shutdown(wait=False, cancel_futures=True)
 
 
 def polish_batch(
@@ -1149,8 +1204,14 @@ def polish(
     on_batch: Callable[[list[dict], int], None] | None = None,
     should_stop: Callable[[], bool] | None = None,
     start_index: int = 0,
+    max_workers: int | None = None,
 ) -> list[dict]:
-    """AI 语义纠错：逐批调用 polish_batch，返回累计建议列表（不直接改正文）。支持 start_index 续跑。"""
+    """AI 语义纠错：多批并发推理、按序回调累计建议（不直接改正文）。
+
+    默认并发度 = 推理池 worker 数（多个批次同时在不同子进程里推理，大幅缩短等待时间），
+    但 `on_batch(累计建议, 已处理句数)` 严格按顺序递增回调，断点续跑进度不会跳号。
+    支持 `start_index` 断点续跑、`max_workers` 覆盖并发窗口。
+    """
     if not runtime_available():
         raise RuntimeError(RUNTIME_MISSING_MSG)
     key = model_key or DEFAULT_LLM_MODEL
@@ -1159,26 +1220,40 @@ def polish(
     items = [s for s in sentences if str(s.get("text") or "").strip()]
     if not items:
         return []
+
+    import llm_pool
+    window = max(1, int(max_workers)) if max_workers else llm_pool.pool_size()
+    batch_size = 10 if window > 1 else POLISH_BATCH  # 并发模式用均匀小批，结果更快一批批冒出来
+    start_offset = max(0, min(int(start_index or 0), len(items)))
+    batches = [
+        (start_offset + off, items[start_offset + off:start_offset + off + batch_size])
+        for off in range(0, len(items) - start_offset, batch_size)
+    ]
+
     suggestions: list[dict] = []
     failed_batches = 0
     batch_count = 0
     last_error = ""
-    start_offset = max(0, min(int(start_index or 0), len(items)))
-    for rel_start, batch in _batches(items[start_offset:], POLISH_BATCH, POLISH_FIRST_BATCH):
-        start = start_offset + rel_start
-        if should_stop is not None and should_stop():
-            raise Cancelled()
-        batch_count += 1
+
+    def _run_one(b: list[dict], st: int):
         try:
-            batch_sugs = polish_batch(batch, key, should_stop=should_stop, on_status=on_status, start=start)
+            return polish_batch(b, key, should_stop=should_stop, on_status=None, start=st)
         except _BatchParseError as e:
+            return e
+
+    for start, batch, _res in _map_batches_ordered(batches, window, _run_one, should_stop):
+        batch_count += 1
+        if isinstance(_res, _BatchParseError):
             failed_batches += 1
-            last_error = str(e)
-            logger.warning("纠错批次解析失败（%s）：%s", start, e)
+            last_error = str(_res)
+            logger.warning("纠错批次解析失败（%s）：%s", start, _res)
             batch_sugs = []
+        else:
+            batch_sugs = _res
         suggestions.extend(batch_sugs)
         if on_batch:
             on_batch(list(suggestions), min(start + len(batch), len(items)))
+
     if batch_count and failed_batches == batch_count:
         raise RuntimeError(last_error or "AI 纠错失败：模型输出无法解析")
     return suggestions
