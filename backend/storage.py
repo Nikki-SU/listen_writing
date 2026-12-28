@@ -426,6 +426,7 @@ DEFAULT_REDACTION_CATEGORIES = [
     {"id": "place", "name": "地点/机构", "color": "#f76808", "placeholder": "[地点/机构]", "enabled": True},
     {"id": "date_contact", "name": "日期/联系方式", "color": "#1f6feb", "placeholder": "[日期/联系方式]", "enabled": True},
     {"id": "job", "name": "职业/身份", "color": "#7c3aed", "placeholder": "[职业/身份]", "enabled": True},
+    {"id": "politics", "name": "政治黑话", "color": "#991b1b", "placeholder": "[政治黑话]", "enabled": True},
 ]
 
 
@@ -434,17 +435,46 @@ def redaction_template_path(project_id: str) -> Path:
 
 
 def get_redaction_categories(project_id: str) -> list[dict]:
-    """项目级类别模板；首次访问写入默认建议标签。"""
+    """项目级类别模板；首次访问写入默认建议标签。
+
+    内置新增类别（如后来的「政治黑话」）对老项目自动补齐一次：用 seeded_defaults 记录已补发过的内置 id，
+    保证老项目能拿到新类别，同时用户之后手动删除/改名/停用都不会被反复写回。
+    """
     data = _read_json(redaction_template_path(project_id))
     if data and isinstance(data.get("categories"), list) and data["categories"]:
-        return data["categories"]
+        categories = list(data["categories"])
+        seeded = set(data.get("seeded_defaults") or [])
+        present_ids = {str(c.get("id")) for c in categories}
+        added = []
+        for c in DEFAULT_REDACTION_CATEGORIES:
+            cid = str(c["id"])
+            if cid not in present_ids and cid not in seeded:
+                added.append(dict(c))
+                seeded.add(cid)
+            elif cid in present_ids:
+                seeded.add(cid)
+        if added:
+            categories = categories + added
+            _write_json(redaction_template_path(project_id), {
+                "categories": categories,
+                "seeded_defaults": sorted(seeded),
+            })
+        return categories
     categories = [dict(c) for c in DEFAULT_REDACTION_CATEGORIES]
-    _write_json(redaction_template_path(project_id), {"categories": categories})
+    _write_json(redaction_template_path(project_id), {
+        "categories": categories,
+        "seeded_defaults": sorted(str(c["id"]) for c in DEFAULT_REDACTION_CATEGORIES),
+    })
     return categories
 
 
 def save_redaction_categories(project_id: str, categories: list[dict]) -> list[dict]:
-    _write_json(redaction_template_path(project_id), {"categories": categories})
+    # 用户显式保存类别列表即确认当前内置模板：把全部内置 id 记入 seeded_defaults，
+    # 用户删掉或没启用的内置类以后不会被 get 自动补回。
+    _write_json(redaction_template_path(project_id), {
+        "categories": categories,
+        "seeded_defaults": sorted(str(c["id"]) for c in DEFAULT_REDACTION_CATEGORIES),
+    })
     return categories
 
 
